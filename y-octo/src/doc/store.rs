@@ -3,7 +3,7 @@ mod client_blocks;
 mod item_space;
 use std::{collections::VecDeque, mem, ops::Range};
 
-pub(crate) use client_blocks::{BlockKind, BlockRef, ClientBlocks};
+pub(crate) use client_blocks::{BlockKind, BlockRef, BlocksCursor, ChunkHint, ClientBlocks};
 pub(crate) use item_space::{ItemIdx, ItemSpace, Moved};
 use y_octo_core::{
     doc_kernel::{
@@ -11,6 +11,7 @@ use y_octo_core::{
         follows_in_list, needs_conflict_scan, parent_precedes_item, plan_delete_range_splits, plan_split_node,
     },
     id_order::MAX_IDS,
+    pending::split_delete_range,
 };
 
 use super::*;
@@ -20,6 +21,126 @@ use crate::{
 };
 
 pub type ChangedTypeRefs = HashMap<TypeIdx, Vec<SmolStr>>;
+
+/// Compact changed-type set that keeps a single keyless `TypeIdx` inline with
+/// zero `HashMap` access (the common case for single-text/array local edits)
+/// and spills to `ChangedTypeRefs` on a second distinct type or any map key.
+#[derive(Debug, Default)]
+pub(crate) struct ChangedTypes {
+    inline: Option<TypeIdx>,
+    map: ChangedTypeRefs,
+}
+
+pub(crate) struct ChangedTypesIter<'a> {
+    inline: std::option::Iter<'a, TypeIdx>,
+    map: std::collections::hash_map::Iter<'a, TypeIdx, Vec<SmolStr>>,
+}
+
+impl<'a> Iterator for ChangedTypesIter<'a> {
+    type Item = (&'a TypeIdx, &'a [SmolStr]);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(ty) = self.inline.next() {
+            return Some((ty, &[]));
+        }
+        self.map.next().map(|(ty, keys)| (ty, keys.as_slice()))
+    }
+}
+
+impl<'a> IntoIterator for &'a ChangedTypes {
+    type Item = (&'a TypeIdx, &'a [SmolStr]);
+    type IntoIter = ChangedTypesIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl ChangedTypes {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.inline.is_none() && self.map.is_empty()
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        if self.inline.is_some() { 1 } else { self.map.len() }
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn total_keys(&self) -> usize {
+        if self.inline.is_some() {
+            0
+        } else {
+            self.map.values().map(Vec::len).sum()
+        }
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn capacity(&self) -> usize {
+        self.map.capacity()
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn clear(&mut self) {
+        self.inline = None;
+        self.map.clear();
+    }
+
+    #[inline]
+    pub fn insert(&mut self, ty: TypeIdx, sub: Option<SmolStr>) {
+        if sub.is_none() && self.map.is_empty() && (self.inline.is_none() || self.inline == Some(ty)) {
+            self.inline = Some(ty);
+            return;
+        }
+        if let Some(prev) = self.inline.take() {
+            self.map.entry(prev).or_default();
+        }
+        let vec = self.map.entry(ty).or_default();
+        if let Some(sub) = sub {
+            vec.push(sub);
+        }
+    }
+
+    #[inline]
+    pub fn clear_or_reset(&mut self, max_cap: usize) {
+        self.inline = None;
+        clear_or_reset_changed(&mut self.map, max_cap);
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn iter_types(&self) -> impl Iterator<Item = TypeIdx> + '_ {
+        self.inline.into_iter().chain(self.map.keys().copied())
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn keys(&self) -> impl Iterator<Item = &TypeIdx> + '_ {
+        self.inline.iter().chain(self.map.keys())
+    }
+
+    #[inline]
+    pub fn iter(&self) -> ChangedTypesIter<'_> {
+        ChangedTypesIter {
+            inline: self.inline.iter(),
+            map: self.map.iter(),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn into_map(mut self) -> ChangedTypeRefs {
+        if let Some(ty) = self.inline.take() {
+            self.map.entry(ty).or_default();
+        }
+        self.map
+    }
+}
 
 pub(crate) const COLLECTOR_REUSE_MAX_CAP: usize = 64;
 
@@ -43,7 +164,7 @@ pub(crate) fn clear_or_reset_vec<T>(vec: &mut Vec<T>, max_cap: usize) {
 #[derive(Debug, Default)]
 pub(crate) struct Collector {
     /// changed item's parent, value is the parent's sub key if exists
-    pub changed: ChangedTypeRefs,
+    pub changed: ChangedTypes,
     /// Ranges deleted for the first time: the only ranges GC looks at.
     pub deleted: DeleteSet,
     /// Merge candidates besides `deleted` and the new structs: right halves
@@ -102,6 +223,9 @@ pub(crate) struct DocStore {
     // Monotonic for integrated structs, including wire GC and ContentDeleted
     // that never pass through the ordinary delete collector.
     has_deleted_structs: bool,
+    /// Monotonic: at least one `Content::Format` item has been integrated into
+    /// this store.
+    pub has_formatted_text: bool,
 
     // following fields are only used in memory
     /// Every type of the document: named roots, nested types, and
@@ -130,6 +254,12 @@ pub(crate) struct DocStore {
     pub(crate) staging: bool,
     /// Sequence number of the last commit.
     pub commit_seq: u64,
+    /// Post-commit cursor of the last local unformatted `Text`/`XMLText`
+    /// insert or single-unit remove: `(commit_seq, ty, end_char_index,
+    /// item_idx)`. Valid only while `commit_seq == self.commit_seq`,
+    /// guaranteeing zero intervening store mutations while keeping `YType` at
+    /// 64 bytes.
+    last_text_cursor: Option<(u64, TypeIdx, u64, ItemIdx)>,
     pub events: Arc<EventHub>,
     /// History stage of the commit pipeline.
     pub history_hook: Option<Box<dyn CommitHook>>,
@@ -171,6 +301,7 @@ impl DocStore {
     pub fn set_client(&mut self, client: Client) {
         self.client = client;
         self.client_required = false;
+        self.last_text_cursor = None;
     }
 
     pub fn clients(&self) -> Vec<Client> {
@@ -220,9 +351,9 @@ impl DocStore {
     }
 
     fn items_as_state_vector(items: &ClientMap<ClientBlocks>) -> StateVector {
-        let mut state = StateVector::default();
+        let mut state = StateVector::with_capacity(items.len());
         for (&client, blocks) in items {
-            if blocks.len() != 0 {
+            if !blocks.is_empty() {
                 state.insert(client, blocks.end_clock());
             }
         }
@@ -335,15 +466,13 @@ impl DocStore {
         self.items.get(&id.client)?.find_node(id.client, id.clock)
     }
 
-    pub fn split_node<I: Into<Id>>(&mut self, id: I, diff: u64) -> JwstCodecResult<(Node, Node)> {
-        let id = id.into();
-        let blocks = self
-            .items
-            .get(&id.client)
-            .ok_or(JwstCodecError::StructSequenceNotExists(id.client))?;
-        let (left, pos) = blocks
-            .find_node(id.client, id.clock)
-            .ok_or(JwstCodecError::StructSequenceNotExists(id.client))?;
+    pub(crate) fn split_node_at(
+        &mut self,
+        left: Node,
+        pos: usize,
+        diff: u64,
+        track_merge: bool,
+    ) -> JwstCodecResult<(Node, Node, usize)> {
         let left_idx = left.as_item().ok_or(JwstCodecError::ItemSplitNotSupport)?;
         // The timeline takes the split below, after the item is cut: refuse
         // here what it would refuse there, before the arena is asked for
@@ -351,7 +480,13 @@ impl DocStore {
         if diff == 0 || diff >= left.len {
             return Err(JwstCodecError::ItemSplitNotSupport);
         }
-        if blocks.is_full() {
+        if !self.blocks_fit(1)
+            && self
+                .items
+                .get(&left.id.client)
+                .ok_or(JwstCodecError::StructSequenceNotExists(left.id.client))?
+                .is_full()
+        {
             return Err(JwstCodecError::IncompleteDocument(TOO_MANY_STRUCTS.into()));
         }
         let items = &mut self.type_arena.items;
@@ -377,23 +512,32 @@ impl DocStore {
         item.len = diff;
         let id = Id::new(plan.right_id.client, plan.right_id.clock);
         let next = item.right;
-        let mut right = Item {
+        debug_assert_eq!(core_id(item.last_id()), plan.right_origin_left);
+        let origin_left = Id::new(plan.right_origin_left.client, plan.right_origin_left.clock);
+        let mut flags = item.flags;
+        flags.set(item_flags::ITEM_HAS_LEFT_ID);
+        let origin_right = match item.origin_right_id() {
+            Some(r) => {
+                flags.set(item_flags::ITEM_HAS_RIGHT_ID);
+                r
+            }
+            None => {
+                flags.clear(item_flags::ITEM_HAS_RIGHT_ID);
+                Id::default()
+            }
+        };
+        let right = Item {
             id,
             len,
-            content,
-            parent: item.parent,
-            parent_sub: item.parent_sub.clone(),
+            origin_left,
+            origin_right,
             left: Some(left_idx),
             right: next,
-            flags: item.flags,
-            ..Item::default()
+            parent: item.parent,
+            parent_sub: item.parent_sub.clone(),
+            content,
+            flags,
         };
-        debug_assert_eq!(core_id(item.last_id()), plan.right_origin_left);
-        right.set_origin_left_id(Some(Id::new(
-            plan.right_origin_left.client,
-            plan.right_origin_left.clock,
-        )));
-        right.set_origin_right_id(item.origin_right_id());
         let update_key = if plan.update_map_winner {
             match (&right.parent, &right.parent_sub) {
                 (Some(parent), Some(key)) => Some((*parent, key.clone())),
@@ -420,18 +564,40 @@ impl DocStore {
             .split(pos, id.clock, kind)
             .expect("a split inside the block, checked above");
         self.longest = self.longest.saturating_add(1);
-        self.collector.merges.push(id);
-        Ok((Node { len: diff, ..left }, Node { id, len, kind }))
+        if track_merge {
+            self.collector.merges.push(id);
+        }
+        Ok((Node { len: diff, ..left }, Node { id, len, kind }, pos))
+    }
+
+    fn split_node_inner(&mut self, id: Id, diff: u64, track_merge: bool) -> JwstCodecResult<(Node, Node, usize)> {
+        let blocks = self
+            .items
+            .get(&id.client)
+            .ok_or(JwstCodecError::StructSequenceNotExists(id.client))?;
+        let (left, pos) = blocks
+            .find_node(id.client, id.clock)
+            .ok_or(JwstCodecError::StructSequenceNotExists(id.client))?;
+        self.split_node_at(left, pos, diff, track_merge)
+    }
+
+    pub fn split_node<I: Into<Id>>(&mut self, id: I, diff: u64) -> JwstCodecResult<(Node, Node)> {
+        let (left, right, _) = self.split_node_inner(id.into(), diff, true)?;
+        Ok((left, right))
+    }
+
+    pub(crate) fn split_node_untracked(&mut self, id: Id, diff: u64) -> JwstCodecResult<(Node, Node, usize)> {
+        self.split_node_inner(id, diff, false)
     }
 
     pub fn split_at_and_get_right<I: Into<Id>>(&mut self, id: I) -> JwstCodecResult<Node> {
         let id = id.into();
-        let node = self
-            .get_node(id)
+        let (node, pos) = self
+            .get_node_with_idx(id)
             .ok_or(JwstCodecError::StructSequenceNotExists(id.client))?;
         let offset = id.clock - node.clock();
         if offset != 0 && node.is_item() {
-            Ok(self.split_node(id, offset)?.1)
+            Ok(self.split_node_at(node, pos, offset, true)?.1)
         } else {
             Ok(node)
         }
@@ -439,12 +605,12 @@ impl DocStore {
 
     pub fn split_at_and_get_left<I: Into<Id>>(&mut self, id: I) -> JwstCodecResult<Node> {
         let id = id.into();
-        let node = self
-            .get_node(id)
+        let (node, pos) = self
+            .get_node_with_idx(id)
             .ok_or(JwstCodecError::StructSequenceNotExists(id.client))?;
         let cut = id.clock - node.clock() + 1;
         if cut < node.len() && node.is_item() {
-            Ok(self.split_node(id, cut)?.0)
+            Ok(self.split_node_at(node, pos, cut, true)?.0)
         } else {
             Ok(node)
         }
@@ -518,38 +684,48 @@ impl DocStore {
         Ok(ty)
     }
 
-    /// Resolve the wire origins and parent before publishing an item.
-    fn repair(&mut self, item: &mut Item, parent: Option<WireParent>, offset: u64) -> JwstCodecResult {
+    /// Resolve the wire origins and parent before materializing content.
+    fn repair_wire(
+        &mut self,
+        id: Id,
+        origin_left_id: &mut Option<Id>,
+        origin_right_id: &mut Option<Id>,
+        parent: Option<WireParent>,
+        parent_sub: &mut Option<SmolStr>,
+        offset: u64,
+    ) -> JwstCodecResult<(ItemRef, ItemRef, Option<TypeIdx>)> {
         // Same-client origins are never deferred by the update iterator, which
         // assumes they precede the item; an item cannot anchor to a struct
         // created at or after itself (as `ReadDoc` checks): `check_origin` of
         // `y-octo-core`, the check `YataStoreCore::integrate` runs.
-        let id = core_id(item.id);
-        for origin in [item.origin_left_id(), item.origin_right_id()] {
-            if check_origin(id, origin.map(core_id)).is_err() {
+        let cid = core_id(id);
+        for origin in [*origin_left_id, *origin_right_id] {
+            if check_origin(cid, origin.map(core_id)).is_err() {
                 return Err(JwstCodecError::InvalidParent);
             }
         }
 
-        if let Some(left_id) = item.origin_left_id() {
+        let mut left: ItemRef = None;
+        if let Some(left_id) = *origin_left_id {
             if let Some(left_ref) = self.split_at_and_get_left(left_id)?.as_item() {
-                item.set_origin_left_id(self.type_arena.items.get(left_ref).map(|left| left.last_id()));
-                item.left = Some(left_ref);
+                *origin_left_id = self.type_arena.items.get(left_ref).map(|left| left.last_id());
+                left = Some(left_ref);
             } else {
-                item.set_origin_left_id(None);
+                *origin_left_id = None;
             }
         }
 
-        if let Some(right_id) = item.origin_right_id() {
+        let mut right: ItemRef = None;
+        if let Some(right_id) = *origin_right_id {
             if let Some(right_ref) = self.split_at_and_get_right(right_id)?.as_item() {
-                item.set_origin_right_id(self.type_arena.items.get(right_ref).map(|right| right.id));
-                item.right = Some(right_ref);
+                *origin_right_id = self.type_arena.items.get(right_ref).map(|right| right.id);
+                right = Some(right_ref);
             } else {
-                item.set_origin_right_id(None);
+                *origin_right_id = None;
             }
         }
 
-        match &parent {
+        let resolved_parent = match &parent {
             // root level named type
             // doc.get_or_create_text("content");
             //                         ^^^^^^^ WireParent::Root("content")
@@ -557,8 +733,7 @@ impl DocStore {
                 if !self.types.contains_key(str.as_str()) {
                     self.type_arena.items.check_capacity(1 + usize::from(offset > 0))?;
                 }
-                let ty = self.get_or_create_type(str)?;
-                item.parent.replace(ty);
+                Some(self.get_or_create_type(str)?)
             }
             // type as item
             // let text = doc.create_text();
@@ -572,33 +747,124 @@ impl DocStore {
             // could find such a struct in the store, possibly its own prefix;
             // treat the parent as missing, like any parent not yet integrated,
             // so the item is kept as a GC range instead of being linked.
-            Some(WireParent::Item(parent_id)) if !parent_precedes_item(id, core_id(*parent_id)) => {
-                item.parent = None;
-            }
+            Some(WireParent::Item(parent_id)) if !parent_precedes_item(cid, core_id(*parent_id)) => None,
             Some(WireParent::Item(parent_id)) => {
                 // Only an integrated carrier can back a stored parent identity.
                 // The update iterator defers missing cross-client dependencies.
-                item.parent = self.get_node(*parent_id).and_then(|node| {
+                self.get_node(*parent_id).and_then(|node| {
                     let carrier = node.as_item();
                     match &self.type_arena.items.get(carrier?)?.content {
                         Content::Type(ty) => Some(*ty),
                         _ => None,
                     }
-                });
+                })
             }
             // no item.parent, borrow left.parent or right.parent
             None => {
-                if let Some(left) = item.left.and_then(|i| self.type_arena.items.get(i)) {
-                    item.parent = left.parent;
-                    item.parent_sub = left.parent_sub.clone();
-                } else if let Some(right) = item.right.and_then(|i| self.type_arena.items.get(i)) {
-                    item.parent = right.parent;
-                    item.parent_sub = right.parent_sub.clone();
+                if let Some(left_item) = left.and_then(|i| self.type_arena.items.get(i)) {
+                    *parent_sub = left_item.parent_sub.clone();
+                    left_item.parent
+                } else if let Some(right_item) = right.and_then(|i| self.type_arena.items.get(i)) {
+                    *parent_sub = right_item.parent_sub.clone();
+                    right_item.parent
+                } else {
+                    None
                 }
             }
         };
 
-        Ok(())
+        Ok((left, right, resolved_parent))
+    }
+
+    pub(crate) fn integrate_wire_item(&mut self, wire: WireItem, offset: u64) -> JwstCodecResult {
+        let WireItem {
+            id,
+            len,
+            mut origin_left_id,
+            mut origin_right_id,
+            parent,
+            mut parent_sub,
+            content,
+            flags,
+        } = wire;
+        // Every type this struct adds, its own and the root it may name for
+        // the first time, fits or none is added: a root is not left behind
+        // for a type that found no slot.
+        let new_root = matches!(&parent, Some(WireParent::Root(name)) if !self.types.contains_key(name.as_str()));
+        let new_type = matches!(content, WireContent::Type { .. });
+        self.type_arena
+            .check_capacity(usize::from(new_root) + usize::from(new_type))?;
+        if len <= offset {
+            return Err(JwstCodecError::IncompleteDocument("zero-length struct".into()));
+        }
+        // Every block this struct adds fits or none is added: its own (as an
+        // item, or as a collected range when its parent is gone) and one for
+        // each struct `repair_wire` and `integrate_item` cut at its origins and
+        // at the end of the part of it the store holds. A root is not left
+        // behind either for a struct that found no block.
+        self.check_blocks(
+            id.client,
+            1,
+            &[
+                origin_left_id.map(|left| Id::new(left.client, left.clock.saturating_add(1))),
+                origin_right_id,
+                (offset > 0).then(|| id + offset),
+            ],
+        )?;
+        let (left, right, resolved_parent) = self.repair_wire(
+            id,
+            &mut origin_left_id,
+            &mut origin_right_id,
+            parent,
+            &mut parent_sub,
+            offset,
+        )?;
+
+        // A type decoded from the wire enters the arena with its carrier and
+        // leaves it again unless that carrier ends up in the store: nothing
+        // else can refer to the new slot before then.
+        let types_before = self.type_arena.len();
+        let content = content.into_content(&mut self.type_arena)?;
+        let child = matches!(&content, Content::Type(_));
+
+        let mut item_flags: ItemFlag = flags.into();
+        let origin_left = match origin_left_id {
+            Some(l) => {
+                item_flags.set(item_flags::ITEM_HAS_LEFT_ID);
+                l
+            }
+            None => {
+                item_flags.clear(item_flags::ITEM_HAS_LEFT_ID);
+                Id::default()
+            }
+        };
+        let origin_right = match origin_right_id {
+            Some(r) => {
+                item_flags.set(item_flags::ITEM_HAS_RIGHT_ID);
+                r
+            }
+            None => {
+                item_flags.clear(item_flags::ITEM_HAS_RIGHT_ID);
+                Id::default()
+            }
+        };
+        let item = Item {
+            id,
+            len,
+            origin_left,
+            origin_right,
+            left,
+            right,
+            parent: resolved_parent,
+            parent_sub,
+            content,
+            flags: item_flags,
+        };
+        let result = self.integrate_item(item, offset, None);
+        if child && !matches!(result, Ok(Some(_))) {
+            self.type_arena.rollback(types_before);
+        }
+        result.map(|_| ())
     }
 
     pub(crate) fn integrate_wire(&mut self, wire: WireStruct, offset: u64) -> JwstCodecResult {
@@ -613,71 +879,7 @@ impl DocStore {
             WireStruct::Skip { id, len } => return self.add_node(Node::new_skip(id, len)),
             WireStruct::Item(wire) => *wire,
         };
-        let WireItem {
-            id,
-            len,
-            origin_left_id,
-            origin_right_id,
-            parent,
-            parent_sub,
-            content,
-            flags,
-        } = wire;
-        let mut item = Item {
-            id,
-            len,
-            left: None,
-            right: None,
-            parent: None,
-            parent_sub,
-            // repair resolves neighbors and the parent, never the content,
-            // which is stored only once those are known to exist
-            content: Content::Deleted(len),
-            flags: flags.into(),
-            ..Item::default()
-        };
-        item.set_origin_left_id(origin_left_id);
-        item.set_origin_right_id(origin_right_id);
-        // Every type this struct adds, its own and the root it may name for
-        // the first time, fits or none is added: a root is not left behind
-        // for a type that found no slot.
-        let new_root = matches!(&parent, Some(WireParent::Root(name)) if !self.types.contains_key(name.as_str()));
-        let new_type = matches!(content, WireContent::Type { .. });
-        self.type_arena
-            .check_capacity(usize::from(new_root) + usize::from(new_type))?;
-        if len <= offset {
-            return Err(JwstCodecError::IncompleteDocument("zero-length struct".into()));
-        }
-        // Every block this struct adds fits or none is added: its own (as an
-        // item, or as a collected range when its parent is gone) and one for
-        // each struct `repair` and `integrate_item` cut at its origins and at
-        // the end of the part of it the store holds. A root is not left
-        // behind either for a struct that found no block.
-        self.check_blocks(
-            id.client,
-            1,
-            &[
-                origin_left_id.map(|left| Id::new(left.client, left.clock.saturating_add(1))),
-                origin_right_id,
-                (offset > 0).then(|| id + offset),
-            ],
-        )?;
-        self.repair(&mut item, parent, offset)?;
-
-        // A type decoded from the wire enters the arena with its carrier and
-        // leaves it again unless that carrier ends up in the store: nothing
-        // else can refer to the new slot before then.
-        let types_before = self.type_arena.len();
-        item.content = content.into_content(&mut self.type_arena)?;
-        let child = match &item.content {
-            Content::Type(ty) => Some(*ty),
-            _ => None,
-        };
-        let result = self.integrate_item(item, offset, None);
-        if child.is_some() && !matches!(result, Ok(Some(_))) {
-            self.type_arena.rollback(types_before);
-        }
-        result.map(|_| ())
+        self.integrate_wire_item(wire, offset)
     }
 
     /// Whether the store may refuse a struct or a deletion of `update` for
@@ -862,21 +1064,50 @@ impl DocStore {
                 Content::Doc(doc) => Some(doc.guid.clone()),
                 _ => None,
             };
-            self.check_append(id, len)?;
-            let prepared = child
-                .filter(|child| self.type_arena[*child].preliminary.is_some())
-                .map(|child| self.prepare_preliminary(child, id, len))
-                .transpose()?;
-            let idx = self.type_arena.items.alloc(this)?;
+            let prepared = if let Some(child_ty) = child
+                && self.type_arena[child_ty].preliminary.is_some()
+            {
+                self.check_append(id, len)?;
+                Some(self.prepare_preliminary(child_ty, id, len)?)
+            } else {
+                None
+            };
+            if len == 0 {
+                return Err(JwstCodecError::IncompleteDocument("zero-length struct".into()));
+            }
+            let idx = match self.items.entry(id.client) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let blocks = entry.get_mut();
+                    blocks.check_append(id.clock, len)?;
+                    let idx = self.type_arena.items.alloc(this)?;
+                    let kind = if deleted {
+                        BlockKind::DeletedItem(idx)
+                    } else {
+                        BlockKind::Item(idx)
+                    };
+                    blocks.append(BlockRef { clock: id.clock, kind }, len)?;
+                    idx
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let mut blocks = ClientBlocks::default();
+                    blocks.check_append(id.clock, len)?;
+                    let idx = self.type_arena.items.alloc(this)?;
+                    let kind = if deleted {
+                        BlockKind::DeletedItem(idx)
+                    } else {
+                        BlockKind::Item(idx)
+                    };
+                    blocks.append(BlockRef { clock: id.clock, kind }, len)?;
+                    entry.insert(blocks);
+                    idx
+                }
+            };
+            self.longest = self.longest.saturating_add(1);
+            self.has_deleted_structs |= deleted;
             if is_format {
                 self.type_arena[parent].has_formatting = true;
+                self.has_formatted_text = true;
             }
-            let kind = if deleted {
-                BlockKind::DeletedItem(idx)
-            } else {
-                BlockKind::Item(idx)
-            };
-            self.add_node(Node { id, len, kind })?;
             // What linking the item does besides making it the neighbour
             // of its neighbours is `decide_integrate_link` of `y-octo-core`:
             // the first item of a list, the last value of a map key (the
@@ -918,7 +1149,7 @@ impl DocStore {
             } else if plan.add_list_len {
                 self.type_arena[parent].len += len;
             }
-            Self::mark_changed(&mut self.collector.changed, ty, key);
+            self.collector.changed.insert(ty, key);
             if let Some(prepared) = prepared {
                 prepared.mount(self)?;
             }
@@ -989,7 +1220,15 @@ impl DocStore {
     }
 
     pub fn delete_item(&mut self, idx: ItemIdx, parent: Option<TypeIdx>) {
-        let Some((id, len, nested)) = self.delete_one(idx, parent) else {
+        self.delete_item_inner(idx, parent, None);
+    }
+
+    pub(crate) fn delete_item_at_pos(&mut self, idx: ItemIdx, parent: Option<TypeIdx>, block_pos: usize) {
+        self.delete_item_inner(idx, parent, Some(block_pos));
+    }
+
+    fn delete_item_inner(&mut self, idx: ItemIdx, parent: Option<TypeIdx>, known_pos: Option<usize>) {
+        let Some((id, len, nested)) = self.delete_one_at_pos(idx, parent, known_pos) else {
             return;
         };
         self.collector.deleted.add(id.client, id.clock, len);
@@ -1003,21 +1242,6 @@ impl DocStore {
     fn add_deleted(&mut self, ranges: HashMap<Client, Vec<Range<u64>>>) {
         for (client, ranges) in ranges {
             self.collector.deleted.batch_add_ranges(client, ranges);
-        }
-    }
-
-    fn delete_item_inner(
-        &mut self,
-        idx: ItemIdx,
-        parent: Option<TypeIdx>,
-        deleted: &mut HashMap<Client, Vec<Range<Clock>>>,
-    ) {
-        let Some((id, len, nested)) = self.delete_one(idx, parent) else {
-            return;
-        };
-        deleted.entry(id.client).or_default().push(id.clock..id.clock + len);
-        if let Some(ty) = nested {
-            self.delete_subtree(ty, deleted);
         }
     }
 
@@ -1058,6 +1282,15 @@ impl DocStore {
     }
 
     fn delete_one(&mut self, idx: ItemIdx, parent: Option<TypeIdx>) -> Option<(Id, Clock, Option<TypeIdx>)> {
+        self.delete_one_at_pos(idx, parent, None)
+    }
+
+    fn delete_one_at_pos(
+        &mut self,
+        idx: ItemIdx,
+        parent: Option<TypeIdx>,
+        known_pos: Option<usize>,
+    ) -> Option<(Id, Clock, Option<TypeIdx>)> {
         let item = self.type_arena.items.get_mut(idx).expect("stored item");
         if !item.delete() {
             return None;
@@ -1065,7 +1298,10 @@ impl DocStore {
         let id = item.id;
         let len = item.len;
         let blocks = self.items.get_mut(&id.client).expect("stored client");
-        let pos = blocks.find(id.clock).expect("stored clock");
+        let pos = match known_pos {
+            Some(pos) => pos,
+            None => blocks.find(id.clock).expect("stored clock"),
+        };
         debug_assert_eq!(blocks.clock_at(pos), id.clock);
         debug_assert!(matches!(blocks.kind_at(pos), BlockKind::Item(i) | BlockKind::DeletedItem(i) if i == idx));
         blocks.mark_deleted(pos).expect("the block of an item");
@@ -1073,7 +1309,7 @@ impl DocStore {
         let owner = item.parent;
         let visible = item.parent_sub.is_none() && item.countable();
         if let Some(owner) = owner {
-            Self::mark_changed(&mut self.collector.changed, owner, item.parent_sub.clone());
+            self.collector.changed.insert(owner, item.parent_sub.clone());
         }
         let nested = match &item.content {
             Content::Type(ty) => Some(*ty),
@@ -1094,25 +1330,35 @@ impl DocStore {
                 container.len -= len;
             }
             if let Some(markers) = &mut container.markers {
-                markers.mark_unindexed();
+                markers.mark_item_deleted(idx);
             }
         }
         Some((id, len, nested))
     }
 
-    pub fn delete_range(&mut self, client: Client, range: Range<Clock>) -> JwstCodecResult {
-        let Some(node) = self.get_node(Id::new(client, range.start)) else {
-            return Ok(());
-        };
-        if range.is_empty() {
-            return Ok(());
-        }
+    fn delete_range_from_live(
+        &mut self,
+        client: Client,
+        range: Range<Clock>,
+        live_node: Node,
+        live_pos: usize,
+        cursor: &mut usize,
+    ) -> JwstCodecResult {
+        let effective_start = range.start.max(live_node.clock());
+        let live_end = live_node.clock() + live_node.len();
         // Live items are cut at the two ends of the range, and nothing else
         // (`cuts_live_item` and `plan_delete_range_splits` of `y-octo-core`).
-        let split_start = cuts_live_item(!node.deleted() && node.is_item(), node.clock(), range.start);
-        let split_end = self
-            .get_node(Id::new(client, range.end))
-            .is_some_and(|n| cuts_live_item(n.is_item() && !n.deleted(), n.clock(), range.end));
+        let split_start = cuts_live_item(true, live_node.clock(), effective_start);
+        let split_end = if range.end < live_end {
+            true
+        } else if range.end == live_end {
+            false
+        } else {
+            self.items
+                .get(&client)
+                .and_then(|blocks| blocks.find_node_from(client, range.end, live_pos + 1))
+                .is_some_and(|(n, _)| cuts_live_item(n.is_item() && !n.deleted(), n.clock(), range.end))
+        };
         let plan = plan_delete_range_splits(split_start, split_end);
         self.type_arena.items.check_capacity(plan.needed_splits)?;
         // both cuts fit the timeline or neither is made; a range that cuts no
@@ -1121,17 +1367,22 @@ impl DocStore {
             client,
             0,
             &[
-                plan.split_start.then(|| Id::new(client, range.start)),
+                plan.split_start.then(|| Id::new(client, effective_start)),
                 plan.split_end.then(|| Id::new(client, range.end)),
             ],
         )?;
+        let mut pos = live_pos;
         if plan.split_start {
-            self.split_at_and_get_right(Id::new(client, range.start))?;
+            self.split_node_at(live_node, live_pos, effective_start - live_node.clock(), true)?;
+            pos += 1;
         }
-        let mut clock = range.start;
-        let mut deleted = HashMap::new();
+        let mut clock = effective_start;
         while clock < range.end {
-            let Some(node) = self.get_node(Id::new(client, clock)) else {
+            let Some((node, found_pos)) = self
+                .items
+                .get(&client)
+                .and_then(|blocks| blocks.find_node_from(client, clock, pos))
+            else {
                 break;
             };
             let end = node.clock() + node.len();
@@ -1139,18 +1390,115 @@ impl DocStore {
                 && let Some(idx) = node.as_item()
             {
                 // An earlier carrier may already have deleted this entire item.
-                if range.end < end
-                    && let Err(err) = self.split_node(node.id, range.end - node.clock())
-                {
-                    self.add_deleted(deleted);
-                    return Err(err);
+                if range.end < end {
+                    self.split_node_at(node, found_pos, range.end - node.clock(), true)?;
                 }
-                self.delete_item_inner(idx, None, &mut deleted);
+                self.delete_item_at_pos(idx, None, found_pos);
             }
+            pos = found_pos + 1;
             clock = end;
         }
-        self.add_deleted(deleted);
+        *cursor = pos.saturating_sub(1);
         Ok(())
+    }
+
+    /// Applies all applicable ranges of `client` from `deletes` in a single
+    /// monotonic pass over `client`'s timeline, moving any out-of-range tails
+    /// into `pending` via `y-octo-core::pending::split_delete_range`.
+    ///
+    /// Consecutive already-deleted ranges are skipped while holding a single
+    /// `BlocksCursor` borrow with zero HashMap lookups, `word_end_at`, `Node`
+    /// construction, or temporary allocations.
+    pub(crate) fn apply_client_deletes(
+        &mut self,
+        client: Client,
+        deletes: &mut OrderRange,
+        pending: &mut Option<Box<PendingUpdate>>,
+    ) -> Result<(), (JwstCodecError, Range<Clock>)> {
+        let Some(local_state) = self.items.get(&client).map(ClientBlocks::end_clock) else {
+            while let Some(range) = deletes.pop() {
+                let split = split_delete_range(range.start, range.end, 0);
+                if let Some(p) = split.pending {
+                    pending
+                        .get_or_insert_with(Box::default)
+                        .delete_set
+                        .clients
+                        .entry(client)
+                        .or_default()
+                        .push(p.start..p.end);
+                }
+            }
+            return Ok(());
+        };
+        let mut cursor_pos: usize = 0;
+
+        while let Some(blocks) = self.items.get(&client) {
+            let mut cursor = BlocksCursor::from_pos(blocks, cursor_pos);
+            let mut hit_live: Option<(Range<Clock>, Node, usize)> = None;
+            while let Some(range) = deletes.pop() {
+                let split = split_delete_range(range.start, range.end, local_state);
+                if let Some(p) = split.pending {
+                    let waiting = pending
+                        .get_or_insert_with(Box::default)
+                        .delete_set
+                        .clients
+                        .entry(client)
+                        .or_default();
+                    waiting.push(p.start..p.end);
+                    let mut applicable = split.applicable;
+                    while applicable.is_none() {
+                        let Some(next) = deletes.pop() else { break };
+                        let next_split = split_delete_range(next.start, next.end, local_state);
+                        if let Some(p2) = next_split.pending {
+                            waiting.push(p2.start..p2.end);
+                        }
+                        applicable = next_split.applicable;
+                    }
+                    if let Some(app) = applicable {
+                        let app_range = app.start..app.end;
+                        if let Some((live_node, live_pos)) = cursor.find_first_live(client, &app_range) {
+                            hit_live = Some((app_range, live_node, live_pos));
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                let Some(app) = split.applicable else {
+                    continue;
+                };
+                let app_range = app.start..app.end;
+                if let Some((live_node, live_pos)) = cursor.find_first_live(client, &app_range) {
+                    hit_live = Some((app_range, live_node, live_pos));
+                    break;
+                }
+            }
+            cursor_pos = cursor.pos();
+            let Some((app_range, live_node, live_pos)) = hit_live else {
+                break;
+            };
+            if let Err(err) =
+                self.delete_range_from_live(client, app_range.clone(), live_node, live_pos, &mut cursor_pos)
+            {
+                return Err((err, app_range));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn delete_range(&mut self, client: Client, range: Range<Clock>) -> JwstCodecResult {
+        if range.is_empty() {
+            return Ok(());
+        }
+        let Some((live_node, live_pos)) = self
+            .items
+            .get(&client)
+            .and_then(|blocks| BlocksCursor::from_pos(blocks, 0).find_first_live(client, &range))
+        else {
+            return Ok(());
+        };
+        let mut cursor = live_pos;
+        self.delete_range_from_live(client, range, live_node, live_pos, &mut cursor)
     }
 
     pub fn write_state_as_update<W: CrdtWriter>(&self, sv: &StateVector, encoder: &mut W) -> JwstCodecResult {
@@ -1160,16 +1508,40 @@ impl DocStore {
 
         self.write_structs_since(sv, encoder)?;
         if self.has_deleted_structs {
-            Self::generate_delete_set(&self.items).write(encoder)
+            Self::write_delete_set_direct(&self.items, encoder)
         } else {
             encoder.write_var_u64(0)
         }
     }
 
+    fn write_delete_set_direct<W: CrdtWriter>(refs: &ClientMap<ClientBlocks>, encoder: &mut W) -> JwstCodecResult {
+        let mut flat: Vec<Range<Clock>> = Vec::new();
+        let mut entries: Vec<(Client, usize, usize)> = Vec::with_capacity(refs.len());
+        for (&client, nodes) in refs {
+            let start = flat.len();
+            nodes.collect_deleted_runs(&mut flat);
+            let end = flat.len();
+            if end > start {
+                entries.push((client, start, end));
+            }
+        }
+        entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
+        encoder.write_var_u64(entries.len() as u64)?;
+        for (client, start, end) in entries {
+            encoder.write_var_u64(client)?;
+            let slice = &flat[start..end];
+            encoder.write_var_u64(slice.len() as u64)?;
+            for range in slice {
+                range.write(encoder)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn write_structs_since<W: CrdtWriter>(&self, sv: &StateVector, encoder: &mut W) -> JwstCodecResult {
         // The store read lock keeps the borrowed structs alive until encoding
         // finishes. Only a recipient clock inside a struct needs a split.
-        let mut clients = Vec::new();
+        let mut clients = Vec::with_capacity(self.items.len());
         for (&client, nodes) in &self.items {
             let Some(first) = nodes.first_clock() else { continue };
             let clock = sv.get(&client).max(first);
@@ -1198,6 +1570,7 @@ impl DocStore {
     /// Single-client variant of [`DocStore::write_structs_since`] for local
     /// commits where only `client` may have advanced from `before_clock` to
     /// `after_clock`.
+    #[cfg(feature = "session")]
     pub(crate) fn write_structs_since_local<W: CrdtWriter>(
         &self,
         client: Client,
@@ -1247,9 +1620,7 @@ impl DocStore {
             let pending = Update {
                 structs: Self::diff_ranges(&pending.structs, sv, |n| (n.clock(), n.len()), |n| Ok(n.clone()))?,
                 delete_set: pending.delete_set.clone(),
-                pending_structs: pending.pending_structs.clone(),
-                missing_state: pending.missing_state.clone(),
-                pending_delete_set: pending.pending_delete_set.clone(),
+                pending: pending.pending.clone(),
             };
             Update::merge_into(&mut update, [pending]);
         }
@@ -1257,17 +1628,9 @@ impl DocStore {
         Ok(update)
     }
 
-    fn mark_changed(changed: &mut ChangedTypeRefs, parent: TypeIdx, parent_sub: Option<SmolStr>) {
-        let vec = changed.entry(parent).or_default();
-        if let Some(parent_sub) = parent_sub {
-            // only record the sub key if exists
-            vec.push(parent_sub);
-        }
-    }
-
     #[cfg(test)]
     pub fn get_changed(&mut self) -> ChangedTypeRefs {
-        mem::take(&mut self.collector.changed)
+        mem::take(&mut self.collector.changed).into_map()
     }
 
     pub(crate) fn diff_structs(
@@ -1352,21 +1715,30 @@ impl DocStore {
                 blocks.remap(&moved);
             }
             self.type_arena.remap_items(&moved);
+            self.last_text_cursor = None;
         }
     }
 
     fn optimize_with(&mut self, gc: bool, make_continuous: impl FnOnce(&mut Self)) {
-        let mut deleted = (!self.collector.deleted.is_empty()).then(|| mem::take(&mut self.collector.deleted));
-
-        if gc && let Some(deleted) = &deleted {
-            self.gc_delete_set(deleted);
+        self.last_text_cursor = None;
+        // Split-borrow `self.collector.deleted` in place instead of `mem::take`
+        // so we never construct throwaway `DeleteSet` / `ahash::RandomState`
+        // hashers on every local transaction commit.
+        let has_deleted = !self.collector.deleted.is_empty();
+        if gc && has_deleted {
+            Self::gc_delete_set_parts(
+                &mut self.type_arena,
+                &mut self.items,
+                &self.retained,
+                &mut self.collector.merges,
+                &self.collector.deleted,
+            );
         }
         // includes the children GC just replaced
         let mut merges = (!self.collector.merges.is_empty()).then(|| mem::take(&mut self.collector.merges));
-        if let Some(deleted) = &mut deleted {
-            self.merge_delete_set(deleted);
-            deleted.clear_or_reset(COLLECTOR_REUSE_MAX_CAP);
-            self.collector.deleted = mem::take(deleted);
+        if has_deleted {
+            Self::merge_delete_set_parts(&mut self.type_arena, &mut self.items, &self.collector.deleted);
+            self.collector.deleted.clear_or_reset(COLLECTOR_REUSE_MAX_CAP);
         }
         make_continuous(self);
         if let Some(merges) = &mut merges {
@@ -1394,10 +1766,21 @@ impl DocStore {
     /// small `Collector` buffers in place.
     pub(crate) fn optimize_local(&mut self, gc: bool, client: Client, after_clock: Clock) {
         self.optimize_with(gc, |store| store.make_continuous_local(client, after_clock));
-        clear_or_reset_changed(&mut self.collector.changed, COLLECTOR_REUSE_MAX_CAP);
+        self.collector.changed.clear_or_reset(COLLECTOR_REUSE_MAX_CAP);
         clear_or_reset_vec(&mut self.collector.subdocs_added, COLLECTOR_REUSE_MAX_CAP);
         clear_or_reset_vec(&mut self.collector.subdocs_removed, COLLECTOR_REUSE_MAX_CAP);
         debug_assert!(self.collector.is_empty());
+    }
+
+    /// Multi-client fast-path variant of [`DocStore::optimize`] when only
+    /// `touched_clients` had structs added: avoids allocating a `StateVector`.
+    pub(crate) fn optimize_clients(&mut self, gc: bool, touched_clients: &[Client]) {
+        self.optimize_with(gc, |store| {
+            for &client in touched_clients {
+                let after_clock = store.get_state(client);
+                store.make_continuous_local(client, after_clock);
+            }
+        });
     }
 
     /// Full GC and merge over the whole delete set and every struct.
@@ -1407,39 +1790,80 @@ impl DocStore {
         self.optimize(true, self.get_state_vector())
     }
 
-    /// Whether GC must keep any part of `len` structs starting at `id`.
-    fn is_retained(&self, id: Id, len: u64) -> bool {
-        self.retained
-            .get(&id.client)
-            .is_some_and(|ranges| ranges.into_iter().any(|r| r.start < id.clock + len && id.clock < r.end))
+    pub(super) fn gc_delete_set(&mut self, deleted: &DeleteSet) {
+        Self::gc_delete_set_parts(
+            &mut self.type_arena,
+            &mut self.items,
+            &self.retained,
+            &mut self.collector.merges,
+            deleted,
+        );
     }
 
-    pub(super) fn gc_delete_set(&mut self, deleted: &DeleteSet) {
+    fn gc_delete_set_parts(
+        type_arena: &mut TypeArena,
+        items_map: &mut ClientMap<ClientBlocks>,
+        retained: &DeleteSet,
+        merges: &mut Vec<Id>,
+        deleted: &DeleteSet,
+    ) {
         for (client, ranges) in deleted.iter() {
-            for range in ranges {
-                let Some(mut idx) = self
-                    .items
-                    .get(client)
-                    .and_then(|items| Self::get_node_index(items, range.start))
-                else {
-                    continue;
-                };
-
-                while let Some(node) = self.items.get(client).and_then(|items| items.node(*client, idx)) {
-                    if range.end <= node.clock() {
+            let retained_ranges = (!retained.is_empty()).then(|| retained.get(client)).flatten();
+            let mut range_iter = ranges.into_iter();
+            let mut current: Option<(Range<Clock>, usize)> = None;
+            loop {
+                let mut type_item: Option<ItemIdx> = None;
+                {
+                    let Some(blocks) = items_map.get(client) else {
                         break;
+                    };
+                    'ranges: loop {
+                        let (range, mut idx) = match current.take() {
+                            Some(state) => state,
+                            None => loop {
+                                let Some(range) = range_iter.next() else {
+                                    break 'ranges;
+                                };
+                                if let Some(idx) = Self::get_node_index(blocks, range.start) {
+                                    break (range, idx);
+                                }
+                            },
+                        };
+                        while let Some(node) = blocks.node(*client, idx) {
+                            if range.end <= node.clock() {
+                                break;
+                            }
+                            if let Some(item_ref) = node.as_item()
+                                && let Some(item) = type_arena.items.get_mut(item_ref)
+                                && item.deleted()
+                                && !item.keep()
+                            {
+                                let item_clock = item.id.clock;
+                                let item_len = item.len();
+                                let is_retained = retained_ranges.is_some_and(|rs| {
+                                    rs.into_iter()
+                                        .any(|r| r.start < item_clock + item_len && item_clock < r.end)
+                                });
+                                if !is_retained {
+                                    if matches!(item.content, Content::Type(_)) {
+                                        type_item = Some(item_ref);
+                                        current = Some((range, idx + 1));
+                                        break 'ranges;
+                                    }
+                                    if !matches!(item.content, Content::Deleted(_)) {
+                                        item.replace_content(Content::Deleted(item_len));
+                                    }
+                                    item.flags.clear_countable();
+                                }
+                            }
+                            idx += 1;
+                        }
                     }
-
-                    if let Some(item_ref) = node.as_item()
-                        && let Some(item) = self.type_arena.items.get(item_ref)
-                        && item.deleted()
-                        && !item.keep()
-                        && !self.is_retained(item.id, item.len())
-                    {
-                        self.gc_item(item_ref, false);
-                    }
-
-                    idx += 1;
+                }
+                if let Some(item_ref) = type_item {
+                    Self::gc_item_parts(type_arena, items_map, merges, item_ref, false);
+                } else {
+                    break;
                 }
             }
         }
@@ -1450,7 +1874,13 @@ impl DocStore {
     /// `ContentDeleted` or, when its parent type is being collected too, is
     /// replaced by a GC struct.
     /// `item_ref` is a live item of this store.
-    fn gc_item(&mut self, item_ref: ItemIdx, parent_gced: bool) {
+    fn gc_item_parts(
+        type_arena: &mut TypeArena,
+        items_map: &mut ClientMap<ClientBlocks>,
+        merges: &mut Vec<Id>,
+        item_ref: ItemIdx,
+        parent_gced: bool,
+    ) {
         // An explicit stack instead of recursing through nested types:
         // `Visit` collects an item's children (Yjs `ContentType.gc`) and queues
         // them before its own `Finish`, so children are collected first, in
@@ -1464,28 +1894,35 @@ impl DocStore {
         while let Some(step) = steps.pop() {
             match step {
                 Step::Visit(item_ref, parent_gced) => {
-                    let children = match &self
-                        .type_arena
+                    let children = match &type_arena
                         .items
                         .get(item_ref)
                         .expect("collected items are live")
                         .content
                     {
-                        Content::Type(ty) => self.take_type_children(*ty),
+                        Content::Type(ty) => Self::take_type_children_in(type_arena, *ty),
                         _ => Vec::new(),
                     };
                     steps.push(Step::Finish(item_ref, parent_gced));
                     steps.extend(children.into_iter().rev().map(|child| Step::Visit(child, true)));
                 }
-                Step::Finish(item_ref, parent_gced) => self.gc_item_content(item_ref, parent_gced),
+                Step::Finish(item_ref, parent_gced) => {
+                    Self::gc_item_content_parts(type_arena, items_map, merges, item_ref, parent_gced);
+                }
             }
         }
     }
 
     /// The item half of Yjs `Item.gc`, once the children of its type have
     /// been collected.
-    fn gc_item_content(&mut self, item_ref: ItemIdx, parent_gced: bool) {
-        let item = self.type_arena.items.get(item_ref).expect("collected items are live");
+    fn gc_item_content_parts(
+        type_arena: &mut TypeArena,
+        items_map: &mut ClientMap<ClientBlocks>,
+        merges: &mut Vec<Id>,
+        item_ref: ItemIdx,
+        parent_gced: bool,
+    ) {
+        let item = type_arena.items.get(item_ref).expect("collected items are live");
         debug_assert!(item.deleted());
         let (id, len) = (item.id, item.len());
 
@@ -1493,23 +1930,23 @@ impl DocStore {
         // before its item is replaced, or merged away as plain deleted
         // content, so nothing is left pointing at it.
         if let Content::Type(ty) = &item.content
-            && let Some(ty) = self.type_arena.get_mut(*ty)
+            && let Some(ty) = type_arena.get_mut(*ty)
         {
             ty.retire();
         }
 
         if parent_gced {
-            let items = self.items.get_mut(&id.client).expect("live items are in the store");
+            let items = items_map.get_mut(&id.client).expect("live items are in the store");
             let idx = Self::get_node_index(items, id.clock).expect("live items are in the store");
             debug_assert_eq!(items.clock_at(idx), id.clock);
             items.collect(idx).expect("the block of an item");
-            self.type_arena.items.retire(item_ref);
+            type_arena.items.retire(item_ref);
             // Overwritten map values are neither in this delete set nor queued
-            // by `delete_item_inner`, so Yjs leaves their GC structs unmerged;
+            // by `delete_subtree`, so Yjs leaves their GC structs unmerged;
             // queue every replaced child instead.
-            self.collector.merges.push(id);
+            merges.push(id);
         } else {
-            let item = self.type_arena.items.get_mut(item_ref).expect("live item");
+            let item = type_arena.items.get_mut(item_ref).expect("live item");
             item.replace_content(Content::Deleted(len));
             item.flags.clear_countable();
         }
@@ -1517,22 +1954,22 @@ impl DocStore {
 
     /// Yjs `ContentType.gc`: detaches every child of a type whose item is
     /// being collected and returns them for collection.
-    pub(crate) fn take_type_children(&mut self, ty: TypeIdx) -> Vec<ItemIdx> {
+    fn take_type_children_in(type_arena: &mut TypeArena, ty: TypeIdx) -> Vec<ItemIdx> {
         let mut children = Vec::new();
-        let parent = &self.type_arena[ty];
+        let parent = &type_arena[ty];
         let mut next = parent.start;
         while let Some(idx) = next {
             children.push(idx);
-            next = self.type_arena.items.get(idx).expect("list child").right;
+            next = type_arena.items.get(idx).expect("list child").right;
         }
         for value in parent.map_values() {
             let mut next = *value;
             while let Some(idx) = next {
                 children.push(idx);
-                next = self.type_arena.items.get(idx).expect("map child").left;
+                next = type_arena.items.get(idx).expect("map child").left;
             }
         }
-        let parent = &mut self.type_arena[ty];
+        let parent = &mut type_arena[ty];
         parent.start = None;
         parent.clear_map();
         if let Some(markers) = &mut parent.markers {
@@ -1544,11 +1981,19 @@ impl DocStore {
     /// Yjs `tryMergeDeleteSet`: merges the structs in and right after each
     /// deleted range, from right to left.
     pub(super) fn merge_delete_set(&mut self, deleted: &DeleteSet) {
+        Self::merge_delete_set_parts(&mut self.type_arena, &mut self.items, deleted);
+    }
+
+    fn merge_delete_set_parts(
+        type_arena: &mut TypeArena,
+        items_map: &mut ClientMap<ClientBlocks>,
+        deleted: &DeleteSet,
+    ) {
         for (client, ranges) in deleted.iter() {
-            let ranges = ranges.into_iter().collect::<Vec<_>>();
-            let Some(nodes) = self.items.get_mut(client) else {
+            let Some(nodes) = items_map.get_mut(client) else {
                 continue;
             };
+            let mut hint = ChunkHint::default();
             for range in ranges.into_iter().rev() {
                 let Some(last) = range
                     .end
@@ -1558,8 +2003,21 @@ impl DocStore {
                     continue;
                 };
                 let mut si = (nodes.len() - 1).min(last + 1);
-                while si > 0 && nodes.clock_at(si) >= range.start {
-                    si = si.saturating_sub(1 + Self::merge_with_lefts(&mut self.type_arena, nodes, si));
+                while si > 0 && nodes.clock_at_hinted(si, &mut hint) >= range.start {
+                    let merged = Self::merge_with_lefts_hinted(type_arena, nodes, si, &mut hint);
+                    if merged > 0 {
+                        // Buddy cascade: when a deleted `Content::String` grows
+                        // large enough to match its right neighbor (which
+                        // previously skipped an O(N^2) tiny-into-huge copy),
+                        // cascade right-to-left coalescing so block count stays
+                        // O(log N) and total copies stay O(N log N).
+                        let pos = si - merged;
+                        while pos + 1 < nodes.len()
+                            && Self::merge_with_lefts_hinted(type_arena, nodes, pos + 1, &mut hint) > 0
+                        {
+                        }
+                    }
+                    si = si.saturating_sub(1 + merged);
                 }
             }
         }
@@ -1576,9 +2034,11 @@ impl DocStore {
             let nodes = self.items.get_mut(client).unwrap();
             let first_change = nodes.find_recent(before_state).unwrap_or(1).max(1);
             let mut idx = nodes.len() - 1;
+            let mut hint = ChunkHint::default();
 
             while idx > 0 && idx >= first_change {
-                idx = idx.saturating_sub(Self::merge_with_lefts(&mut self.type_arena, nodes, idx) + 1);
+                idx =
+                    idx.saturating_sub(Self::merge_with_lefts_hinted(&mut self.type_arena, nodes, idx, &mut hint) + 1);
             }
         }
 
@@ -1593,12 +2053,14 @@ impl DocStore {
             return;
         }
         if let Some(nodes) = self.items.get_mut(&client)
-            && nodes.len() != 0
+            && !nodes.is_empty()
         {
             let first_change = nodes.find_recent(before_state).unwrap_or(1).max(1);
             let mut idx = nodes.len() - 1;
+            let mut hint = ChunkHint::default();
             while idx > 0 && idx >= first_change {
-                idx = idx.saturating_sub(Self::merge_with_lefts(&mut self.type_arena, nodes, idx) + 1);
+                idx =
+                    idx.saturating_sub(Self::merge_with_lefts_hinted(&mut self.type_arena, nodes, idx, &mut hint) + 1);
             }
         }
         if after_clock != 0 {
@@ -1616,12 +2078,15 @@ impl DocStore {
             let Some(pos) = Self::get_node_index(nodes, id.clock) else {
                 continue;
             };
-            if pos + 1 < nodes.len() && Self::merge_with_lefts(&mut self.type_arena, nodes, pos + 1) > 1 {
+            let mut hint = ChunkHint::default();
+            if pos + 1 < nodes.len()
+                && Self::merge_with_lefts_hinted(&mut self.type_arena, nodes, pos + 1, &mut hint) > 1
+            {
                 // both neighbors are already merged
                 continue;
             }
             if pos > 0 {
-                Self::merge_with_lefts(&mut self.type_arena, nodes, pos);
+                Self::merge_with_lefts_hinted(&mut self.type_arena, nodes, pos, &mut hint);
             }
         }
     }
@@ -1633,49 +2098,66 @@ impl DocStore {
     /// merges left-to-right with a single `reserve` and O(80) marker update
     /// so batch commits are O(total bytes) instead of Θ(N²).
     fn merge_with_lefts(types: &mut TypeArena, nodes: &mut ClientBlocks, idx: usize) -> usize {
-        let mut pos = idx;
+        let mut hint = ChunkHint::default();
+        Self::merge_with_lefts_hinted(types, nodes, idx, &mut hint)
+    }
+
+    #[inline]
+    fn can_merge_kind_pair(types: &TypeArena, left: BlockKind, right: BlockKind) -> bool {
+        match (left, right) {
+            (BlockKind::Gc, BlockKind::Gc) | (BlockKind::Skip, BlockKind::Skip) => true,
+            (BlockKind::Item(l), BlockKind::Item(r)) | (BlockKind::DeletedItem(l), BlockKind::DeletedItem(r)) => {
+                Self::can_merge_pair(types, l, r)
+            }
+            _ => false,
+        }
+    }
+
+    fn merge_with_lefts_hinted(
+        types: &mut TypeArena,
+        nodes: &mut ClientBlocks,
+        idx: usize,
+        hint: &mut ChunkHint,
+    ) -> usize {
+        if idx == 0 {
+            return 0;
+        }
+        let (first_left, first_right) = nodes.kind_pair_hinted(idx, hint);
+        if !Self::can_merge_kind_pair(types, first_left, first_right) {
+            return 0;
+        }
+        let mut pos = idx - 1;
         {
-            let kinds = nodes.kinds();
-            let mut right = kinds.at(pos);
+            let mut kinds = nodes.kinds_from_hint(*hint);
+            let mut right = first_left;
             while pos > 0 {
                 let left = kinds.at(pos - 1);
-                match (left, right) {
-                    (BlockKind::Gc, BlockKind::Gc) | (BlockKind::Skip, BlockKind::Skip) => {}
-                    (BlockKind::Item(l), BlockKind::Item(r))
-                    | (BlockKind::DeletedItem(l), BlockKind::DeletedItem(r)) => {
-                        if !Self::can_merge_pair(types, l, r) {
-                            break;
-                        }
-                    }
-                    _ => break,
+                if !Self::can_merge_kind_pair(types, left, right) {
+                    break;
                 }
                 right = left;
                 pos -= 1;
             }
-        }
-        if pos == idx {
-            return 0;
-        }
-        {
-            let kinds = nodes.kinds();
-            match kinds.at(pos) {
+            match right {
                 BlockKind::Gc | BlockKind::Skip => {}
                 BlockKind::Item(head) | BlockKind::DeletedItem(head) => {
                     if idx - pos == 1 {
-                        let right = match kinds.at(idx) {
+                        let right = match first_right {
                             BlockKind::Item(r) | BlockKind::DeletedItem(r) => r,
                             _ => unreachable!(),
                         };
                         Self::merge_two_items(types, head, right);
                     } else {
-                        Self::merge_item_range(types, &kinds, pos, idx, head);
+                        Self::merge_item_range(types, &mut kinds, pos, idx, head);
                     }
                 }
             }
         }
+        let before_chunks = nodes.chunk_count();
         nodes
             .merge_range(pos, idx)
             .expect("neighbours of the same kind inside the timeline");
+        hint.after_merge(pos, nodes.chunk_count() == before_chunks);
         idx - pos
     }
 
@@ -1712,9 +2194,17 @@ impl DocStore {
             (Content::Deleted(_), Content::Deleted(_))
             | (Content::Json(_), Content::Json(_))
             | (Content::Any(_), Content::Any(_)) => true,
-            (Content::String(_), Content::String(_)) => left
-                .parent
-                .is_some_and(|t| matches!(types[t].kind(), YTypeKind::Text | YTypeKind::XMLText)),
+            (Content::String(a), Content::String(b)) => {
+                // Avoid O(N^2) String reallocation/memcpy on right-to-left
+                // backspaces when GC is disabled (`a` is a tiny freshly-split
+                // tombstone, `b` is a large accumulated deleted suffix).
+                // Buddy coalescing in `merge_delete_set_parts` merges equal
+                // sizes in O(N log N) total copies and O(log N) blocks.
+                !(left.deleted() && b.len() > a.len() && b.len() > 32)
+                    && left
+                        .parent
+                        .is_some_and(|t| matches!(types[t].kind(), YTypeKind::Text | YTypeKind::XMLText))
+            }
             _ => false,
         }
     }
@@ -1761,7 +2251,7 @@ impl DocStore {
     /// O(80) marker range pass.
     fn merge_item_range(
         types: &mut TypeArena,
-        kinds: &client_blocks::Kinds<'_>,
+        kinds: &mut client_blocks::Kinds<'_>,
         pos: usize,
         idx: usize,
         head: ItemIdx,
@@ -1871,6 +2361,440 @@ impl DocStore {
             };
             types.items.retire(item_idx);
         }
+    }
+
+    /// Records the post-commit cursor for a local unformatted `Text`/`XMLText`
+    /// insert so consecutive typing anywhere in the document can take
+    /// [`Self::try_fast_text_append`].
+    pub(crate) fn record_text_cursor(&mut self, ty: TypeIdx, end_char_index: u64) {
+        let Some(ty_ref) = self.type_arena.get(ty) else {
+            return;
+        };
+        if !ty_ref.published
+            || ty_ref.has_formatting
+            || !matches!(ty_ref.kind(), YTypeKind::Text | YTypeKind::XMLText)
+            || end_char_index == 0
+            || end_char_index > ty_ref.len
+        {
+            return;
+        }
+        if ty_ref.root_name().is_none()
+            && !matches!(ty_ref.carrier(&self.type_arena.items), Carrier::Live(c) if !c.deleted())
+        {
+            return;
+        }
+        let client = self.client();
+        let Some(blocks) = self.items.get(&client) else {
+            return;
+        };
+        let Some(BlockKind::Item(last_idx)) = blocks.last_kind() else {
+            return;
+        };
+        let last_end = blocks.end_clock();
+        let Some(last_item) = self.type_arena.items.get(last_idx) else {
+            return;
+        };
+        if last_item.parent == Some(ty)
+            && last_item.parent_sub.is_none()
+            && last_item.indexable()
+            && !last_item.keep()
+            && matches!(last_item.content, Content::String(_))
+            && last_item.id.client == client
+            && last_item.id.clock + last_item.len == last_end
+        {
+            self.last_text_cursor = Some((self.commit_seq, ty, end_char_index, last_idx));
+        }
+    }
+
+    /// Failure-atomic implicit local fast path for appending plain text to an
+    /// existing `Text`/`XMLText` either at EOF or directly after this client's
+    /// latest `Content::String` block (tracked via `last_text_cursor`).
+    pub(crate) fn try_fast_text_append(&mut self, ty: TypeIdx, char_index: u64, text: &str) -> JwstCodecResult<bool> {
+        if self.client_required
+            || !self.collector.is_empty()
+            || self.history_hook.is_some()
+            || self.events.has_subscribers_fast()
+        {
+            return Ok(false);
+        }
+        let Some(ty_ref) = self.type_arena.get(ty) else {
+            return Err(JwstCodecError::DocReleased);
+        };
+        if !ty_ref.published || ty_ref.has_formatting || !matches!(ty_ref.kind(), YTypeKind::Text | YTypeKind::XMLText)
+        {
+            return Ok(false);
+        }
+        if ty_ref.root_name().is_none()
+            && !matches!(ty_ref.carrier(&self.type_arena.items), Carrier::Live(c) if !c.deleted())
+        {
+            return Ok(false);
+        }
+        let cur_len = ty_ref.len;
+        if char_index > cur_len {
+            return Err(JwstCodecError::IndexOutOfBound(char_index));
+        }
+        if text.is_empty() {
+            return Ok(true);
+        }
+        let cursor_hit = self
+            .last_text_cursor
+            .filter(|&(seq, c_ty, pos, _)| seq == self.commit_seq && c_ty == ty && pos == char_index)
+            .map(|(_, _, _, idx)| idx);
+        let is_eof = char_index == cur_len && cur_len > 0;
+        if cursor_hit.is_none() && !is_eof {
+            return Ok(false);
+        }
+
+        let client = self.client();
+        let Some(blocks) = self.items.get_mut(&client) else {
+            return Ok(false);
+        };
+        let Some(BlockKind::Item(last_idx)) = blocks.last_kind() else {
+            return Ok(false);
+        };
+        let from_cursor = cursor_hit == Some(last_idx);
+        if !from_cursor && !is_eof {
+            return Ok(false);
+        }
+        let last_end = blocks.end_clock();
+        let Some(last_item) = self.type_arena.items.get(last_idx) else {
+            return Ok(false);
+        };
+        if last_item.parent != Some(ty)
+            || last_item.parent_sub.is_some()
+            || last_item.keep()
+            || !last_item.indexable()
+            || !matches!(last_item.content, Content::String(_))
+        {
+            return Ok(false);
+        }
+        if from_cursor {
+            let expected_origin_right = match last_item.right {
+                None => None,
+                Some(right_idx) => {
+                    let Some(right_item) = self.type_arena.items.get(right_idx) else {
+                        return Ok(false);
+                    };
+                    if !right_item.indexable() {
+                        return Ok(false);
+                    }
+                    Some(right_item.id)
+                }
+            };
+            if last_item.origin_right_id() != expected_origin_right {
+                return Ok(false);
+            }
+        } else if last_item.right.is_some() || last_item.origin_right_id().is_some() {
+            return Ok(false);
+        }
+        debug_assert_eq!(last_item.id.client, client);
+        debug_assert_eq!(last_item.id.clock + last_item.len, last_end);
+
+        let add_len = if text.is_ascii() {
+            text.len() as u64
+        } else {
+            text.chars().map(|c| c.len_utf16() as u64).sum()
+        };
+        let new_end = last_end
+            .checked_add(add_len)
+            .ok_or_else(|| JwstCodecError::IncompleteDocument("struct clock overflow".into()))?;
+        self.type_arena.items.check_capacity(1)?;
+        blocks.check_capacity(1)?;
+
+        // Update the timeline first so a capacity/overflow error leaves every
+        // structure untouched.
+        blocks.extend_last(add_len)?;
+
+        // Update/repair markers before mutating `last_item.len` so any
+        // unindexed marker repair observes pre-append lengths.
+        let (ty_ref, items) = self.type_arena.type_and_items(ty);
+        if let Some(markers) = &mut ty_ref.markers {
+            markers.update_marker_changes(items, char_index, add_len as i64, None);
+        }
+        let last_item = self.type_arena.items.get_mut(last_idx).expect("stored item");
+        if let Content::String(s) = &mut last_item.content {
+            s.push_str(text);
+        } else {
+            unreachable!("checked above");
+        }
+        last_item.len += add_len;
+        self.type_arena[ty].len += add_len;
+        self.last_optimized_state.insert(client, new_end);
+        self.commit_seq += 1;
+        self.last_text_cursor = Some((self.commit_seq, ty, char_index + add_len, last_idx));
+        Ok(true)
+    }
+
+    /// Records the post-commit cursor after a single-unit local unformatted
+    /// `Text`/`XMLText` remove so consecutive mid-document backspaces can take
+    /// [`Self::try_fast_text_tail_remove`].
+    pub(crate) fn record_text_remove_cursor(&mut self, ty: TypeIdx, char_index: u64, deleted_id: Id) {
+        let Some(ty_ref) = self.type_arena.get(ty) else {
+            return;
+        };
+        if !ty_ref.published
+            || ty_ref.has_formatting
+            || !matches!(ty_ref.kind(), YTypeKind::Text | YTypeKind::XMLText)
+            || char_index == 0
+            || char_index > ty_ref.len
+        {
+            return;
+        }
+        if ty_ref.root_name().is_none()
+            && !matches!(ty_ref.carrier(&self.type_arena.items), Carrier::Live(c) if !c.deleted())
+        {
+            return;
+        }
+        let Some(blocks) = self.items.get(&deleted_id.client) else {
+            return;
+        };
+        let Some(BlockKind::DeletedItem(tomb_idx)) = blocks.find_kind(deleted_id.clock) else {
+            return;
+        };
+        let Some(tomb) = self.type_arena.items.get(tomb_idx) else {
+            return;
+        };
+        let Some(left_idx) = tomb.left else {
+            return;
+        };
+        let Some(left_item) = self.type_arena.items.get(left_idx) else {
+            return;
+        };
+        if left_item.parent == Some(ty)
+            && left_item.parent_sub.is_none()
+            && left_item.indexable()
+            && !left_item.keep()
+            && matches!(left_item.content, Content::String(_))
+            && left_item.right == Some(tomb_idx)
+            && left_item.id.client == tomb.id.client
+            && left_item.id.clock + left_item.len == tomb.id.clock
+        {
+            self.last_text_cursor = Some((self.commit_seq, ty, char_index, left_idx));
+        }
+    }
+
+    /// Failure-atomic implicit local fast path for deleting ASCII text from
+    /// the tail of a `Content::String` item (either at EOF or mid-document via
+    /// `last_text_cursor`) when an adjacent tombstone owned by the same client
+    /// already sits immediately to its right.
+    pub(crate) fn try_fast_text_tail_remove(&mut self, ty: TypeIdx, idx: u64, len: u64) -> JwstCodecResult<bool> {
+        if self.client_required
+            || !self.collector.is_empty()
+            || !self.retained.is_empty()
+            || self.history_hook.is_some()
+            || self.events.has_subscribers_fast()
+        {
+            return Ok(false);
+        }
+        let Some(ty_ref) = self.type_arena.get(ty) else {
+            return Err(JwstCodecError::DocReleased);
+        };
+        if !ty_ref.published || ty_ref.has_formatting || !matches!(ty_ref.kind(), YTypeKind::Text | YTypeKind::XMLText)
+        {
+            return Ok(false);
+        }
+        if ty_ref.root_name().is_none()
+            && !matches!(ty_ref.carrier(&self.type_arena.items), Carrier::Live(c) if !c.deleted())
+        {
+            return Ok(false);
+        }
+        let cur_len = ty_ref.len;
+        if len == 0 || cur_len == 0 {
+            return Ok(true);
+        }
+        if idx >= cur_len {
+            return Err(JwstCodecError::IndexOutOfBound(idx));
+        }
+        let Some(end_idx) = idx.checked_add(len) else {
+            return Ok(false);
+        };
+        let cursor_hit = self
+            .last_text_cursor
+            .filter(|&(seq, c_ty, pos, _)| seq == self.commit_seq && c_ty == ty && pos == end_idx)
+            .map(|(_, _, _, item_idx)| item_idx);
+        let is_eof = end_idx == cur_len;
+        if cursor_hit.is_none() && !is_eof {
+            return Ok(false);
+        }
+        let ty_start = ty_ref.start;
+        let gc = self.gc;
+
+        let mut candidate: Option<(Client, usize, ItemIdx, ItemIdx)> = None;
+
+        // Case 0: consecutive backspace at `last_text_cursor` (mid-doc or EOF,
+        // local or remote client's item).
+        if let Some(item0_idx) = cursor_hit
+            && let Some(item0) = self.type_arena.items.get(item0_idx)
+            && let Some(tomb_idx) = item0.right
+            && let Some(tomb) = self.type_arena.items.get(tomb_idx)
+            && tomb.deleted()
+            && item0.id.client == tomb.id.client
+            && tomb.id.clock == item0.id.clock + item0.len
+        {
+            let item_client = item0.id.client;
+            if let Some(blocks) = self.items.get(&item_client)
+                && let Some(pos) = blocks.find(item0.id.clock)
+                && pos + 1 < blocks.len()
+                && blocks.kind_at(pos) == BlockKind::Item(item0_idx)
+                && blocks.kind_at(pos + 1) == BlockKind::DeletedItem(tomb_idx)
+            {
+                candidate = Some((item_client, pos, item0_idx, tomb_idx));
+            }
+        }
+
+        if candidate.is_none() && is_eof {
+            let client = self.client();
+            if let Some(blocks) = self.items.get(&client) {
+                let b_len = blocks.len();
+                if b_len >= 2 {
+                    // Case 1: tail of this client's timeline (`[.., item0,
+                    // tomb]`).
+                    let tail_pos = b_len - 2;
+                    if let (BlockKind::Item(item0_idx), BlockKind::DeletedItem(tomb_idx)) =
+                        (blocks.kind_at(tail_pos), blocks.kind_at(tail_pos + 1))
+                        && let (Some(item0), Some(tomb)) = (
+                            self.type_arena.items.get(item0_idx),
+                            self.type_arena.items.get(tomb_idx),
+                        )
+                        && item0.right == Some(tomb_idx)
+                        && tomb.right.is_none()
+                    {
+                        candidate = Some((client, tail_pos, item0_idx, tomb_idx));
+                    }
+                    // Case 2: sole live item in `ty` at timeline front with
+                    // buddy tombstones behind it (`[item0, tomb, ...]`).
+                    if candidate.is_none()
+                        && let (BlockKind::Item(item0_idx), BlockKind::DeletedItem(tomb_idx)) =
+                            (blocks.kind_at(0), blocks.kind_at(1))
+                        && ty_start == Some(item0_idx)
+                        && let Some(item0) = self.type_arena.items.get(item0_idx)
+                        && item0.len == cur_len
+                        && item0.right == Some(tomb_idx)
+                    {
+                        candidate = Some((client, 0, item0_idx, tomb_idx));
+                    }
+                }
+            }
+        }
+
+        let Some((item_client, pos, item0_idx, tomb_idx)) = candidate else {
+            return Ok(false);
+        };
+        let (Some(item0), Some(tomb)) = (
+            self.type_arena.items.get(item0_idx),
+            self.type_arena.items.get(tomb_idx),
+        ) else {
+            return Ok(false);
+        };
+        if item0.parent != Some(ty)
+            || item0.parent_sub.is_some()
+            || !item0.indexable()
+            || item0.keep()
+            || len >= item0.len
+        {
+            return Ok(false);
+        }
+        if !matches!(&item0.content, Content::String(s) if item0.len == s.len() as u64) {
+            return Ok(false);
+        }
+        if !tomb.deleted()
+            || tomb.parent != Some(ty)
+            || tomb.parent_sub.is_some()
+            || tomb.keep()
+            || tomb.left != Some(item0_idx)
+            || tomb.id.client != item_client
+            || tomb.id.clock != item0.id.clock + item0.len
+            || tomb.origin_left_id() != Some(item0.last_id())
+            || tomb.origin_right_id() != item0.origin_right_id()
+        {
+            return Ok(false);
+        }
+        let mode_ok = if gc {
+            matches!(tomb.content, Content::Deleted(_))
+        } else {
+            // Match `can_merge_pair`'s buddy-coalesce guard (`!(b.len() >
+            // a.len() && b.len() > 32)`) so implicit tail removal stays
+            // block-for-block identical to `transact_mut`.
+            matches!(&tomb.content, Content::String(ts) if ts.len() <= 32 || ts.len() <= len as usize)
+        };
+        if !mode_ok {
+            return Ok(false);
+        }
+
+        let cut_clock = item0.id.clock + (item0.len - len);
+        self.type_arena.items.check_capacity(1)?;
+
+        // Update the timeline first so a capacity failure leaves every
+        // structure untouched.
+        let blocks = self.items.get_mut(&item_client).expect("stored client");
+        let b_len = blocks.len();
+        blocks
+            .shift_boundary(pos, cut_clock)
+            .map_err(|_| JwstCodecError::IncompleteDocument(TOO_MANY_STRUCTS.into()))?;
+
+        let (item0, tomb) = self
+            .type_arena
+            .items
+            .get_two_mut(item0_idx, tomb_idx)
+            .expect("distinct live items");
+        if gc {
+            if let Content::String(s) = &mut item0.content {
+                let cut_byte = s.len() - len as usize;
+                s.truncate(cut_byte);
+                if s.capacity() > s.len().saturating_mul(2).max(64) {
+                    s.shrink_to_fit();
+                }
+            } else {
+                unreachable!("checked above");
+            }
+            item0.len -= len;
+            tomb.id.clock = cut_clock;
+            tomb.len += len;
+            if let Content::Deleted(d) = &mut tomb.content {
+                *d = tomb.len;
+            } else {
+                unreachable!("checked above");
+            }
+            tomb.flags.clear_countable();
+            tomb.set_origin_left_id(Some(Id::new(item_client, cut_clock - 1)));
+        } else {
+            if let (Content::String(item0_str), Content::String(tomb_str)) = (&mut item0.content, &mut tomb.content) {
+                let cut_byte = item0_str.len() - len as usize;
+                tomb_str.insert_str(0, &item0_str[cut_byte..]);
+                item0_str.truncate(cut_byte);
+                if item0_str.capacity() > item0_str.len().saturating_mul(2).max(64) {
+                    item0_str.shrink_to_fit();
+                }
+            } else {
+                unreachable!("checked above");
+            }
+            item0.len -= len;
+            tomb.id.clock = cut_clock;
+            tomb.len += len;
+            tomb.set_origin_left_id(Some(Id::new(item_client, cut_clock - 1)));
+        }
+
+        let (ty_ref, items) = self.type_arena.type_and_items(ty);
+        ty_ref.len -= len;
+        if let Some(markers) = &mut ty_ref.markers {
+            markers.update_marker_changes(items, idx, -(len as i64), None);
+        }
+        let mut merged_any = false;
+        if !gc
+            && pos + 2 < b_len
+            && let Some(blocks) = self.items.get_mut(&item_client)
+        {
+            while pos + 2 < blocks.len() && Self::merge_with_lefts(&mut self.type_arena, blocks, pos + 2) > 0 {
+                merged_any = true;
+            }
+        }
+        self.has_deleted_structs = true;
+        self.commit_seq += 1;
+        self.last_text_cursor = (idx > 0).then_some((self.commit_seq, ty, idx, item0_idx));
+        if merged_any {
+            self.finish_item_space();
+        }
+        Ok(true)
     }
 
     pub fn deep_compare(&self, other: &Self) -> bool {
@@ -2666,7 +3590,7 @@ mod tests {
                 let store = target.store.read().unwrap();
                 assert_eq!(store.type_arena.len(), types_before, "the map left the arena");
                 assert_eq!(store.get_state(5), 0);
-                assert!(store.items.get(&5).is_none_or(|blocks| blocks.len() == 0));
+                assert!(store.items.get(&5).is_none_or(|blocks| blocks.is_empty()));
                 store.self_check().unwrap();
                 drop(store);
                 assert_eq!(target.get_or_create_array("list").unwrap().len(), 3);

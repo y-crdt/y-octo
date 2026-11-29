@@ -2,6 +2,13 @@ use thiserror::Error;
 
 use crate::JwstCodecError;
 
+/// Resource budgets enforced while scanning and integrating an Update V1
+/// payload into a [`ReadDoc`](super::ReadDoc).
+///
+/// Phase-2 integration also bounds conflict scans, client-index slot shifts,
+/// ancestor checks, and subtree deletions to a step budget proportional to
+/// [`Self::max_structs`], failing with
+/// `ReadError::ResourceLimit("integration steps")` on pathological inputs.
 #[derive(Debug, Clone)]
 pub struct ReadLimits {
     pub max_input_bytes: usize,

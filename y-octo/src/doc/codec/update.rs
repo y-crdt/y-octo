@@ -13,19 +13,27 @@ use y_octo_core::{
 use super::*;
 use crate::doc::{OrderRange, StateVector, codec::decoder::v1 as decoder, find_missing_dependency};
 
+/// Unapplicable structs, missing state, and deferred deletions waiting on
+/// earlier clocks. Boxed behind `Option` on [`Update`] so the common decode
+/// path pays neither heap storage nor `ahash::RandomState` initialization for
+/// three empty maps.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct PendingUpdate {
+    /// all unapplicable items that we can't integrate into doc
+    /// any item with inconsistent id clock or missing dependency will be put
+    /// here
+    pub(crate) structs: ClientMap<VecDeque<WireStruct>>,
+    /// missing state vector after applying updates
+    pub(crate) missing_state: StateVector,
+    /// all unapplicable delete set
+    pub(crate) delete_set: DeleteSet,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Update {
     pub(crate) structs: ClientMap<VecDeque<WireStruct>>,
     pub(crate) delete_set: DeleteSet,
-
-    /// all unapplicable items that we can't integrate into doc
-    /// any item with inconsistent id clock or missing dependency will be put
-    /// here
-    pub(crate) pending_structs: ClientMap<VecDeque<WireStruct>>,
-    /// missing state vector after applying updates
-    pub(crate) missing_state: StateVector,
-    /// all unapplicable delete set
-    pub(crate) pending_delete_set: DeleteSet,
+    pub(crate) pending: Option<Box<PendingUpdate>>,
 }
 
 impl<'a> CrdtRead<RawDecoder<'a>> for Update {
@@ -44,6 +52,17 @@ impl Update {
 
     pub(crate) fn decode_v1_with_skipped_zero_origins<T: AsRef<[u8]>>(buffer: T) -> JwstCodecResult<(Self, Vec<Id>)> {
         Self::read_with_max_any_depth_and_skipped_zeros(&mut RawDecoder::new(buffer.as_ref()), Any::DEFAULT_MAX_DEPTH)
+    }
+
+    pub(crate) fn decode_batch_v1(buffer: &[u8]) -> JwstCodecResult<DecodedBatch> {
+        let limits = decoder::DecodeLimits {
+            max_any_depth: Any::DEFAULT_MAX_DEPTH.min(Any::MAX_CONFIGURABLE_DEPTH),
+            ..decoder::DecodeLimits::UPDATE
+        };
+        decoder::decode(buffer, BatchSink::default(), limits).map_err(|error| match error {
+            decoder::Error::Codec(error) => error,
+            decoder::Error::Resource(name) => JwstCodecError::IncompleteDocument(format!("{name} exceeds limit")),
+        })
     }
 
     fn read_with_max_any_depth_and_skipped_zeros(
@@ -68,15 +87,74 @@ impl Update {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchEntry {
+    Gc { id: Id, len: u64 },
+    Skip { id: Id, len: u64 },
+    Item(usize),
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct DecodedBatch {
+    pub items: Vec<Option<WireItem>>,
+    pub clients: Vec<(Client, Vec<BatchEntry>)>,
+    pub deletes: Vec<(Client, OrderRange)>,
+}
+
+impl DecodedBatch {
+    pub(crate) fn into_update(mut self) -> Update {
+        let mut structs = ClientMap::default();
+        if !self.clients.is_empty() {
+            structs.reserve(self.clients.len());
+        }
+        for (client, entries) in self.clients {
+            if entries.is_empty() {
+                continue;
+            }
+            let mut queue = VecDeque::with_capacity(entries.len());
+            for entry in entries {
+                match entry {
+                    BatchEntry::Gc { id, len } => queue.push_back(WireStruct::Gc { id, len }),
+                    BatchEntry::Skip { id, len } => queue.push_back(WireStruct::Skip { id, len }),
+                    BatchEntry::Item(idx) => {
+                        if let Some(item) = self.items[idx].take() {
+                            queue.push_back(WireStruct::Item(Box::new(item)));
+                        }
+                    }
+                }
+            }
+            if !queue.is_empty() {
+                structs.insert(client, queue);
+            }
+        }
+        let mut delete_set = DeleteSet::default();
+        if !self.deletes.is_empty() {
+            delete_set.clients.reserve(self.deletes.len());
+            for (client, range) in self.deletes {
+                if !range.is_empty() {
+                    match delete_set.clients.entry(client) {
+                        std::collections::hash_map::Entry::Occupied(mut e) => e.get_mut().merge(range),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(range);
+                        }
+                    }
+                }
+            }
+        }
+        Update {
+            structs,
+            delete_set,
+            pending: None,
+        }
+    }
+}
+
 #[derive(Default)]
-struct OwnedUpdateSink<'s> {
-    update: Update,
-    deletes: Vec<(Client, Range<u64>)>,
+struct ContentBuilder {
     json: Vec<Option<String>>,
     content_any: Vec<Any>,
     any_stack: Vec<AnyFrame>,
     any_root: Option<Any>,
-    skipped_zero_origins: Option<&'s mut Vec<Id>>,
 }
 
 enum AnyFrame {
@@ -84,7 +162,7 @@ enum AnyFrame {
     Array(Vec<Any>),
 }
 
-impl OwnedUpdateSink<'_> {
+impl ContentBuilder {
     fn push_any(&mut self, value: Any) -> decoder::Result<()> {
         match self.any_stack.last_mut() {
             Some(AnyFrame::Array(values)) => values.push(value),
@@ -105,63 +183,9 @@ impl OwnedUpdateSink<'_> {
         }
         Ok(())
     }
-}
 
-impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
-    type Output = Update;
-    type Content = WireContent;
-    type Any = Any;
-
-    fn begin_client(&mut self, client: u64, count: usize) -> decoder::Result<()> {
-        self.update
-            .structs
-            .insert(client, VecDeque::with_capacity(count.min(HASHMAP_SAFE_CAPACITY)));
-        Ok(())
-    }
-
-    fn gc(&mut self, id: Id, len: u64) -> decoder::Result<()> {
-        self.update
-            .structs
-            .get_mut(&id.client)
-            .unwrap()
-            .push_back(WireStruct::Gc { id, len });
-        Ok(())
-    }
-
-    fn skip(&mut self, id: Id, len: u64) -> decoder::Result<()> {
-        self.update
-            .structs
-            .get_mut(&id.client)
-            .unwrap()
-            .push_back(WireStruct::Skip { id, len });
-        Ok(())
-    }
-
-    fn item(&mut self, id: Id, len: u64, meta: decoder::ItemMeta<'a>, content: WireContent) -> decoder::Result<()> {
-        let parent = match meta.parent {
-            decoder::WireParent::Root(name) => Some(WireParent::Root(SmolStr::new(name.value))),
-            decoder::WireParent::Item(id) => Some(WireParent::Item(id)),
-            decoder::WireParent::Inherit => None,
-        };
-        let item = Box::new(WireItem {
-            id,
-            len,
-            origin_left_id: meta.origin_left,
-            origin_right_id: meta.origin_right,
-            parent,
-            parent_sub: meta.parent_sub.map(|value| SmolStr::new(value.value)),
-            flags: content.wire_flags(),
-            content,
-        });
-        self.update
-            .structs
-            .get_mut(&id.client)
-            .unwrap()
-            .push_back(WireStruct::Item(item));
-        Ok(())
-    }
-
-    fn content_atom(&mut self, atom: decoder::ContentAtom<'a>) -> decoder::Result<WireContent> {
+    #[inline]
+    fn content_atom(&mut self, atom: decoder::ContentAtom<'_>) -> decoder::Result<WireContent> {
         Ok(match atom {
             decoder::ContentAtom::Deleted(len) => WireContent::Deleted(len),
             decoder::ContentAtom::Binary(value) => WireContent::Binary(value.value.to_vec()),
@@ -184,49 +208,57 @@ impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
         })
     }
 
+    #[inline]
     fn json_start(&mut self, count: usize) -> decoder::Result<()> {
         self.json = Vec::with_capacity(count.min(HASHMAP_SAFE_CAPACITY));
         Ok(())
     }
 
-    fn json_value(&mut self, value: decoder::WireStr<'a>) -> decoder::Result<()> {
+    #[inline]
+    fn json_value(&mut self, value: decoder::WireStr<'_>) -> decoder::Result<()> {
         self.json
             .push((value.value != "undefined").then(|| value.value.to_string()));
         Ok(())
     }
 
+    #[inline]
     fn json_finish(&mut self) -> decoder::Result<WireContent> {
         Ok(WireContent::Json(std::mem::take(&mut self.json)))
     }
 
+    #[inline]
     fn any_content_start(&mut self, count: usize) -> decoder::Result<()> {
         self.content_any = Vec::with_capacity(count.min(HASHMAP_SAFE_CAPACITY));
         Ok(())
     }
 
+    #[inline]
     fn any_content_value(&mut self, value: Any) -> decoder::Result<()> {
         self.content_any.push(value);
         Ok(())
     }
 
+    #[inline]
     fn any_content_finish(&mut self) -> decoder::Result<WireContent> {
         Ok(WireContent::Any(std::mem::take(&mut self.content_any)))
     }
 
-    fn doc_content(&mut self, guid: decoder::WireStr<'a>, options: Any) -> decoder::Result<WireContent> {
+    #[inline]
+    fn doc_content(&mut self, guid: decoder::WireStr<'_>, options: Any) -> decoder::Result<WireContent> {
         Ok(WireContent::Doc {
             guid: guid.value.to_string(),
             opts: Box::new(options),
         })
     }
 
+    #[inline]
     fn any_start(&mut self) -> decoder::Result<()> {
         self.any_stack.clear();
         self.any_root = None;
         Ok(())
     }
 
-    fn any_event(&mut self, event: decoder::AnyEvent<'a>) -> decoder::Result<()> {
+    fn any_event(&mut self, event: decoder::AnyEvent<'_>) -> decoder::Result<()> {
         match event {
             decoder::AnyEvent::Undefined => self.push_any(Any::Undefined),
             decoder::AnyEvent::Null => self.push_any(Any::Null),
@@ -279,7 +311,8 @@ impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
         }
     }
 
-    fn any_finish(&mut self, _range: Range<usize>) -> decoder::Result<Any> {
+    #[inline]
+    fn any_finish(&mut self) -> decoder::Result<Any> {
         if !self.any_stack.is_empty() {
             return Err(decoder::Error::Codec(JwstCodecError::IncompleteDocument(
                 "unterminated Any container".into(),
@@ -288,6 +321,116 @@ impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
         self.any_root
             .take()
             .ok_or_else(|| decoder::Error::Codec(JwstCodecError::IncompleteDocument("missing Any value".into())))
+    }
+}
+
+#[derive(Default)]
+struct OwnedUpdateSink<'s> {
+    update: Update,
+    cur_client: Option<(Client, VecDeque<WireStruct>)>,
+    deletes: Vec<(Client, Range<u64>)>,
+    builder: ContentBuilder,
+    skipped_zero_origins: Option<&'s mut Vec<Id>>,
+}
+
+impl OwnedUpdateSink<'_> {
+    #[inline]
+    fn flush_cur_client(&mut self) {
+        if let Some((client, structs)) = self.cur_client.take() {
+            self.update.structs.insert(client, structs);
+        }
+    }
+
+    #[inline]
+    fn push_struct(&mut self, s: WireStruct) {
+        debug_assert_eq!(self.cur_client.as_ref().map(|(c, _)| *c), Some(s.client()));
+        self.cur_client.as_mut().unwrap().1.push_back(s);
+    }
+}
+
+impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
+    type Output = Update;
+    type Content = WireContent;
+    type Any = Any;
+
+    fn begin_client(&mut self, client: u64, count: usize) -> decoder::Result<()> {
+        self.flush_cur_client();
+        self.cur_client = Some((client, VecDeque::with_capacity(count.min(HASHMAP_SAFE_CAPACITY))));
+        Ok(())
+    }
+
+    fn gc(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.push_struct(WireStruct::Gc { id, len });
+        Ok(())
+    }
+
+    fn skip(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.push_struct(WireStruct::Skip { id, len });
+        Ok(())
+    }
+
+    fn item(&mut self, id: Id, len: u64, meta: decoder::ItemMeta<'a>, content: WireContent) -> decoder::Result<()> {
+        let parent = match meta.parent {
+            decoder::WireParent::Root(name) => Some(WireParent::Root(SmolStr::new(name.value))),
+            decoder::WireParent::Item(id) => Some(WireParent::Item(id)),
+            decoder::WireParent::Inherit => None,
+        };
+        let item = Box::new(WireItem {
+            id,
+            len,
+            origin_left_id: meta.origin_left,
+            origin_right_id: meta.origin_right,
+            parent,
+            parent_sub: meta.parent_sub.map(|value| SmolStr::new(value.value)),
+            flags: content.wire_flags(),
+            content,
+        });
+        self.push_struct(WireStruct::Item(item));
+        Ok(())
+    }
+
+    fn content_atom(&mut self, atom: decoder::ContentAtom<'a>) -> decoder::Result<WireContent> {
+        self.builder.content_atom(atom)
+    }
+
+    fn json_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.builder.json_start(count)
+    }
+
+    fn json_value(&mut self, value: decoder::WireStr<'a>) -> decoder::Result<()> {
+        self.builder.json_value(value)
+    }
+
+    fn json_finish(&mut self) -> decoder::Result<WireContent> {
+        self.builder.json_finish()
+    }
+
+    fn any_content_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.builder.any_content_start(count)
+    }
+
+    fn any_content_value(&mut self, value: Any) -> decoder::Result<()> {
+        self.builder.any_content_value(value)
+    }
+
+    fn any_content_finish(&mut self) -> decoder::Result<WireContent> {
+        self.builder.any_content_finish()
+    }
+
+    fn doc_content(&mut self, guid: decoder::WireStr<'a>, options: Any) -> decoder::Result<WireContent> {
+        self.builder.doc_content(guid, options)
+    }
+
+    fn any_start(&mut self) -> decoder::Result<()> {
+        self.builder.any_start()
+    }
+
+    fn any_event(&mut self, event: decoder::AnyEvent<'a>) -> decoder::Result<()> {
+        self.builder.any_event(event)
+    }
+
+    fn any_finish(&mut self, _range: Range<usize>) -> decoder::Result<Any> {
+        self.builder.any_finish()
     }
 
     fn delete_range(&mut self, client: u64, range: Range<u64>) -> decoder::Result<()> {
@@ -302,12 +445,245 @@ impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
     }
 
     fn finish(mut self) -> decoder::Result<Update> {
-        self.update.delete_set = DeleteSet::from_flat_ranges(std::mem::take(&mut self.deletes));
+        self.flush_cur_client();
+        DeleteSet::from_flat_ranges_into(&mut self.update.delete_set, std::mem::take(&mut self.deletes));
         for structs in self.update.structs.values_mut() {
-            structs.shrink_to_fit();
+            if structs.capacity() > structs.len().saturating_mul(2).max(64) {
+                structs.shrink_to_fit();
+            }
         }
-        self.update.structs.shrink_to_fit();
+        if self.update.structs.capacity() > self.update.structs.len().saturating_mul(2).max(64) {
+            self.update.structs.shrink_to_fit();
+        }
         Ok(self.update)
+    }
+}
+
+#[derive(Default)]
+struct BatchSink {
+    items: Vec<Option<WireItem>>,
+    clients: Vec<(Client, Vec<BatchEntry>)>,
+    cur_client: Option<(Client, Vec<BatchEntry>)>,
+    deletes: Vec<(Client, OrderRange)>,
+    cur_del_client: Option<Client>,
+    cur_del_last: Option<ClockRange>,
+    cur_del_earlier: Vec<ClockRange>,
+    del_prev_client: Option<Client>,
+    del_client_dir: i8,
+    del_fallback: Option<Vec<(Client, Range<u64>)>>,
+    builder: ContentBuilder,
+}
+
+impl BatchSink {
+    #[inline]
+    fn flush_cur_client(&mut self) {
+        if let Some((client, entries)) = self.cur_client.take() {
+            self.clients.push((client, entries));
+        }
+    }
+
+    #[inline]
+    fn flush_cur_delete_client(&mut self) {
+        let Some(client) = self.cur_del_client.take() else {
+            return;
+        };
+        let Some(last) = self.cur_del_last.take() else {
+            return;
+        };
+        let merged = if self.cur_del_earlier.is_empty() {
+            OrderRange::from(last.start..last.end)
+        } else {
+            self.cur_del_earlier.push(last);
+            OrderRange::from_sorted_disjoint_vec(std::mem::take(&mut self.cur_del_earlier))
+        };
+        self.deletes.push((client, merged));
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn spill_deletes_to_fallback(&mut self) {
+        if self.del_fallback.is_some() {
+            return;
+        }
+        let mut flat = Vec::new();
+        for (client, order_range) in self.deletes.drain(..) {
+            for r in &order_range {
+                flat.push((client, r));
+            }
+        }
+        if let Some(client) = self.cur_del_client.take() {
+            for r in self.cur_del_earlier.drain(..) {
+                flat.push((client, r.start..r.end));
+            }
+            if let Some(last) = self.cur_del_last.take() {
+                flat.push((client, last.start..last.end));
+            }
+        }
+        self.del_fallback = Some(flat);
+    }
+}
+
+impl<'a> decoder::Sink<'a> for BatchSink {
+    type Output = DecodedBatch;
+    type Content = WireContent;
+    type Any = Any;
+
+    fn begin_client(&mut self, client: u64, count: usize) -> decoder::Result<()> {
+        self.flush_cur_client();
+        self.cur_client = Some((client, Vec::with_capacity(count.min(HASHMAP_SAFE_CAPACITY))));
+        Ok(())
+    }
+
+    fn gc(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.cur_client.as_mut().unwrap().1.push(BatchEntry::Gc { id, len });
+        Ok(())
+    }
+
+    fn skip(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.cur_client.as_mut().unwrap().1.push(BatchEntry::Skip { id, len });
+        Ok(())
+    }
+
+    fn item(&mut self, id: Id, len: u64, meta: decoder::ItemMeta<'a>, content: WireContent) -> decoder::Result<()> {
+        let parent = match meta.parent {
+            decoder::WireParent::Root(name) => Some(WireParent::Root(SmolStr::new(name.value))),
+            decoder::WireParent::Item(id) => Some(WireParent::Item(id)),
+            decoder::WireParent::Inherit => None,
+        };
+        let idx = self.items.len();
+        self.items.push(Some(WireItem {
+            id,
+            len,
+            origin_left_id: meta.origin_left,
+            origin_right_id: meta.origin_right,
+            parent,
+            parent_sub: meta.parent_sub.map(|value| SmolStr::new(value.value)),
+            flags: content.wire_flags(),
+            content,
+        }));
+        self.cur_client.as_mut().unwrap().1.push(BatchEntry::Item(idx));
+        Ok(())
+    }
+
+    fn content_atom(&mut self, atom: decoder::ContentAtom<'a>) -> decoder::Result<WireContent> {
+        self.builder.content_atom(atom)
+    }
+
+    fn json_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.builder.json_start(count)
+    }
+
+    fn json_value(&mut self, value: decoder::WireStr<'a>) -> decoder::Result<()> {
+        self.builder.json_value(value)
+    }
+
+    fn json_finish(&mut self) -> decoder::Result<WireContent> {
+        self.builder.json_finish()
+    }
+
+    fn any_content_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.builder.any_content_start(count)
+    }
+
+    fn any_content_value(&mut self, value: Any) -> decoder::Result<()> {
+        self.builder.any_content_value(value)
+    }
+
+    fn any_content_finish(&mut self) -> decoder::Result<WireContent> {
+        self.builder.any_content_finish()
+    }
+
+    fn doc_content(&mut self, guid: decoder::WireStr<'a>, options: Any) -> decoder::Result<WireContent> {
+        self.builder.doc_content(guid, options)
+    }
+
+    fn any_start(&mut self) -> decoder::Result<()> {
+        self.builder.any_start()
+    }
+
+    fn any_event(&mut self, event: decoder::AnyEvent<'a>) -> decoder::Result<()> {
+        self.builder.any_event(event)
+    }
+
+    fn any_finish(&mut self, _range: Range<usize>) -> decoder::Result<Any> {
+        self.builder.any_finish()
+    }
+
+    fn begin_delete_client(&mut self, client: u64, _count: usize) -> decoder::Result<()> {
+        if self.del_fallback.is_some() {
+            return Ok(());
+        }
+        self.flush_cur_delete_client();
+        if let Some(prev) = self.del_prev_client {
+            if client == prev {
+                self.spill_deletes_to_fallback();
+                return Ok(());
+            }
+            let step = if client < prev { -1 } else { 1 };
+            if self.del_client_dir == 0 {
+                self.del_client_dir = step;
+            } else if self.del_client_dir != step {
+                self.spill_deletes_to_fallback();
+                return Ok(());
+            }
+        }
+        self.del_prev_client = Some(client);
+        self.cur_del_client = Some(client);
+        Ok(())
+    }
+
+    fn delete_range(&mut self, client: u64, range: Range<u64>) -> decoder::Result<()> {
+        if range.is_empty() {
+            return Ok(());
+        }
+        if let Some(flat) = self.del_fallback.as_mut() {
+            flat.push((client, range));
+            return Ok(());
+        }
+        if self.cur_del_client != Some(client) {
+            self.spill_deletes_to_fallback();
+            self.del_fallback.as_mut().unwrap().push((client, range));
+            return Ok(());
+        }
+        match self.cur_del_last {
+            None => {
+                self.cur_del_last = Some(ClockRange {
+                    start: range.start,
+                    end: range.end,
+                });
+            }
+            Some(last) if range.start < last.start => {
+                self.spill_deletes_to_fallback();
+                self.del_fallback.as_mut().unwrap().push((client, range));
+            }
+            Some(mut last) if range.start <= last.end => {
+                last.end = last.end.max(range.end);
+                self.cur_del_last = Some(last);
+            }
+            Some(last) => {
+                self.cur_del_earlier.push(last);
+                self.cur_del_last = Some(ClockRange {
+                    start: range.start,
+                    end: range.end,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> decoder::Result<DecodedBatch> {
+        self.flush_cur_client();
+        if let Some(flat) = self.del_fallback {
+            let ds = DeleteSet::from_flat_ranges(flat);
+            self.deletes = ds.clients.into_iter().collect();
+        } else {
+            self.flush_cur_delete_client();
+        }
+        Ok(DecodedBatch {
+            items: self.items,
+            clients: self.clients,
+            deletes: self.deletes,
+        })
     }
 }
 
@@ -407,12 +783,19 @@ impl Update {
         DeleteSetIterator::new(self, state)
     }
 
+    #[inline]
+    pub(crate) fn pending_mut(&mut self) -> &mut PendingUpdate {
+        self.pending.get_or_insert_with(Box::default)
+    }
+
     // take all pending structs and delete set to [self] update struct
     pub fn drain_pending_state(&mut self) {
         debug_assert!(self.is_empty());
 
-        std::mem::swap(&mut self.pending_structs, &mut self.structs);
-        std::mem::swap(&mut self.pending_delete_set, &mut self.delete_set);
+        if let Some(pending) = self.pending.as_mut() {
+            std::mem::swap(&mut pending.structs, &mut self.structs);
+            std::mem::swap(&mut pending.delete_set, &mut self.delete_set);
+        }
     }
 
     pub fn merge<I: IntoIterator<Item = Update>>(updates: I) -> Update {
@@ -429,19 +812,27 @@ impl Update {
         // Pending material still belongs on the wire even when its dependencies
         // have not arrived; retain deletion ranges and the earliest missing
         // clocks.
-        target.delete_set.merge(&std::mem::take(&mut target.pending_delete_set));
-        let target_structs = [
-            std::mem::take(&mut target.structs),
-            std::mem::take(&mut target.pending_structs),
-        ];
+        let target_pending_structs = if let Some(pending) = target.pending.as_mut() {
+            target.delete_set.merge(&std::mem::take(&mut pending.delete_set));
+            Some(std::mem::take(&mut pending.structs))
+        } else {
+            None
+        };
+        let target_structs = std::iter::once(std::mem::take(&mut target.structs)).chain(target_pending_structs);
         let mut sources: BTreeMap<_, VecDeque<_>> = BTreeMap::new();
         for source in target_structs
-            .into_iter()
             .chain(updates.into_iter().flat_map(|update| {
                 target.delete_set.merge(&update.delete_set);
-                target.delete_set.merge(&update.pending_delete_set);
-                target.missing_state.merge_with(&update.missing_state);
-                [update.structs, update.pending_structs]
+                let pending_structs = if let Some(pending) = update.pending {
+                    target.delete_set.merge(&pending.delete_set);
+                    if !pending.missing_state.is_empty() {
+                        target.pending_mut().missing_state.merge_with(&pending.missing_state);
+                    }
+                    Some(pending.structs)
+                } else {
+                    None
+                };
+                std::iter::once(update.structs).chain(pending_structs)
             }))
             .map(|structs| {
                 let mut clients = structs.into_iter().collect::<Vec<_>>();
@@ -536,7 +927,9 @@ impl Update {
     }
 
     pub fn is_pending_empty(&self) -> bool {
-        self.pending_structs.is_empty() && self.pending_delete_set.is_empty()
+        self.pending
+            .as_ref()
+            .is_none_or(|p| p.structs.is_empty() && p.delete_set.is_empty())
     }
 }
 
@@ -596,7 +989,7 @@ impl<'a> UpdateIterator<'a> {
     /// update the missing state vector
     /// tell it the smallest clock that missed.
     fn update_missing_state(&mut self, client: Client, clock: Clock) {
-        self.update.missing_state.set_min(client, clock);
+        self.update.pending_mut().missing_state.set_min(client, clock);
     }
 
     /// any time we can't apply an update during the iteration,
@@ -605,11 +998,12 @@ impl<'a> UpdateIterator<'a> {
         for s in self.stack.drain(..) {
             let client = s.id().client;
             let unapplicable_items = self.update.structs.remove(&client);
+            let pending_structs = &mut self.update.pending_mut().structs;
             if let Some(mut items) = unapplicable_items {
                 items.push_front(s);
-                self.update.pending_structs.insert(client, items);
+                pending_structs.insert(client, items);
             } else {
-                self.update.pending_structs.insert(client, [s].into());
+                pending_structs.insert(client, [s].into());
             }
             self.client_ids.retain(|&c| c != client);
         }
@@ -791,7 +1185,7 @@ impl Iterator for DeleteSetIterator<'_> {
                 if let Some(pending) = split.pending {
                     applicable = wait_from(
                         deletes,
-                        &mut self.update.pending_delete_set,
+                        &mut self.update.pending.get_or_insert_with(Box::default).delete_set,
                         client,
                         local_state,
                         pending,
@@ -1037,13 +1431,14 @@ mod tests {
 
             let mut iter = update.iter(StateVector::from([(0, 3)]));
             assert_eq!(iter.next(), None);
-            assert!(!update.pending_structs.is_empty());
+            let pending = update.pending.as_mut().unwrap();
+            assert!(!pending.structs.is_empty());
             assert_eq!(
-                update.pending_structs.get_mut(&0).unwrap().pop_front().unwrap().id(),
+                pending.structs.get_mut(&0).unwrap().pop_front().unwrap().id(),
                 (0, 4).into()
             );
-            assert!(!update.missing_state.is_empty());
-            assert_eq!(update.missing_state.get(&0), 3);
+            assert!(!pending.missing_state.is_empty());
+            assert_eq!(pending.missing_state.get(&0), 3);
         });
     }
 
@@ -1072,11 +1467,9 @@ mod tests {
         assert_eq!(iter.next().unwrap(), (0, 7..10));
         assert_eq!(iter.next(), None);
 
-        assert!(!update.pending_delete_set.is_empty());
-        assert_eq!(
-            update.pending_delete_set.get(&0).unwrap(),
-            &OrderRange::from(vec![(10..12), (13..15)])
-        );
+        let pending_ds = &update.pending.as_ref().unwrap().delete_set;
+        assert!(!pending_ds.is_empty());
+        assert_eq!(pending_ds.get(&0).unwrap(), &OrderRange::from(vec![(10..12), (13..15)]));
     }
 
     #[test]
@@ -1223,28 +1616,40 @@ mod tests {
                 ]
             );
             let pending = Update {
-                pending_structs: ClientMap::from_iter([(0, VecDeque::from([struct_item((0, 11), 9)]))]),
-                missing_state: StateVector::from([(0, 10), (1, 0)]),
-                pending_delete_set: DeleteSet::from([(0, vec![12..15])]),
+                pending: Some(Box::new(PendingUpdate {
+                    structs: ClientMap::from_iter([(0, VecDeque::from([struct_item((0, 11), 9)]))]),
+                    missing_state: StateVector::from([(0, 10), (1, 0)]),
+                    delete_set: DeleteSet::from([(0, vec![12..15])]),
+                })),
                 ..Default::default()
             };
             let mut merged = Update::merge([merged, pending]);
             assert!(!merged.structs[&0].iter().any(WireStruct::is_skip));
-            assert_eq!(merged.missing_state, StateVector::from([(0, 10), (1, 0)]));
+            assert_eq!(
+                merged.pending.as_ref().unwrap().missing_state,
+                StateVector::from([(0, 10), (1, 0)])
+            );
             assert_eq!(merged.delete_set[&0].canonical_ranges(), vec![12..15]);
             assert!(merged.is_pending_empty());
             merged
-                .pending_structs
+                .pending_mut()
+                .structs
                 .insert(1, VecDeque::from([struct_item((1, 0), 1)]));
-            merged.pending_delete_set.add_range(1, 0..1);
+            merged.pending_mut().delete_set.add_range(1, 0..1);
             Update::merge_into(
                 &mut merged,
                 [Update {
-                    missing_state: StateVector::from([(0, 5), (1, 1)]),
+                    pending: Some(Box::new(PendingUpdate {
+                        missing_state: StateVector::from([(0, 5), (1, 1)]),
+                        ..Default::default()
+                    })),
                     ..Default::default()
                 }],
             );
-            assert_eq!(merged.missing_state, StateVector::from([(0, 5), (1, 0)]));
+            assert_eq!(
+                merged.pending.as_ref().unwrap().missing_state,
+                StateVector::from([(0, 5), (1, 0)])
+            );
             assert_eq!(merged.structs[&1].len(), 1);
             assert_eq!(merged.delete_set[&1].canonical_ranges(), vec![0..1]);
             assert!(merged.is_pending_empty());
@@ -1469,6 +1874,87 @@ mod tests {
         assert!(!update.is_pending_empty());
         assert!(update.delete_set.get(&1).is_none());
         assert_eq!(update.encode_v1().unwrap(), Update::default().encode_v1().unwrap());
-        assert_eq!(update.pending_delete_set.get(&1), Some(&OrderRange::from(1..4)));
+        assert_eq!(
+            update.pending.as_ref().unwrap().delete_set.get(&1),
+            Some(&OrderRange::from(1..4))
+        );
+    }
+
+    #[test]
+    fn decode_batch_v1_matches_decode_v1_and_handles_deletes() {
+        // Canonical multi-client update with structs and deletes
+        let mut raw = RawEncoder::default();
+        // 0 struct clients, 3 delete clients (descending), testing adjacent
+        // merge & disjoint ranges
+        raw.write_var_u64(0).unwrap();
+        raw.write_var_u64(3).unwrap();
+        // client 10: [0..2, 2..5, 8..10] -> [0..5, 8..10]
+        raw.write_var_u64(10).unwrap();
+        raw.write_var_u64(3).unwrap();
+        raw.write_var_u64(0).unwrap();
+        raw.write_var_u64(2).unwrap();
+        raw.write_var_u64(2).unwrap();
+        raw.write_var_u64(3).unwrap();
+        raw.write_var_u64(8).unwrap();
+        raw.write_var_u64(2).unwrap();
+        // client 5: empty range only
+        raw.write_var_u64(5).unwrap();
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(3).unwrap();
+        raw.write_var_u64(0).unwrap();
+        // client 1: single range [4..7]
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(4).unwrap();
+        raw.write_var_u64(3).unwrap();
+        let canonical_bytes = raw.into_inner();
+        let batch = Update::decode_batch_v1(&canonical_bytes).unwrap();
+        assert_eq!(batch.deletes.len(), 2);
+        let from_batch = batch.into_update();
+        let from_v1 = Update::decode_v1(&canonical_bytes).unwrap();
+        assert_eq!(from_batch.delete_set, from_v1.delete_set);
+
+        // Non-canonical delete set: out-of-order ranges and repeated client
+        let mut raw = RawEncoder::default();
+        raw.write_var_u64(0).unwrap();
+        raw.write_var_u64(3).unwrap();
+        // client 2: [5..8, 1..3] (out-of-order)
+        raw.write_var_u64(2).unwrap();
+        raw.write_var_u64(2).unwrap();
+        raw.write_var_u64(5).unwrap();
+        raw.write_var_u64(3).unwrap();
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(2).unwrap();
+        // client 1: [0..2]
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(0).unwrap();
+        raw.write_var_u64(2).unwrap();
+        // client 2 repeated: [3..5] -> merges with [1..3] and [5..8] into
+        // [1..8]
+        raw.write_var_u64(2).unwrap();
+        raw.write_var_u64(1).unwrap();
+        raw.write_var_u64(3).unwrap();
+        raw.write_var_u64(2).unwrap();
+        let unordered_bytes = raw.into_inner();
+        let from_batch = Update::decode_batch_v1(&unordered_bytes).unwrap().into_update();
+        let from_v1 = Update::decode_v1(&unordered_bytes).unwrap();
+        assert_eq!(from_batch.delete_set, from_v1.delete_set);
+        assert_eq!(from_batch.delete_set[&2], OrderRange::from(1..8));
+
+        // Fixture equivalence (including structs + deletes)
+        #[cfg(not(any(miri, loom)))]
+        {
+            for bytes in [
+                include_bytes!("../../fixtures/basic.bin").as_slice(),
+                include_bytes!("../../fixtures/database.bin").as_slice(),
+                include_bytes!("../../fixtures/with-subdoc.bin").as_slice(),
+            ] {
+                let expected = Update::decode_v1(bytes).unwrap();
+                let actual = Update::decode_batch_v1(bytes).unwrap().into_update();
+                assert_eq!(actual.structs, expected.structs);
+                assert_eq!(actual.delete_set, expected.delete_set);
+            }
+        }
     }
 }

@@ -174,7 +174,12 @@ impl Content {
             Self::Json(strings) => strings.len() as u64,
             // TODO: need a custom wrapper with length cached, this cost too
             // much
-            Self::String(string) => string.chars().map(|c| c.len_utf16()).sum::<usize>() as u64,
+            Self::String(string) => {
+                if string.is_ascii() {
+                    return string.len() as u64;
+                }
+                string.chars().map(|c| c.len_utf16()).sum::<usize>() as u64
+            }
             Self::Any(any) => any.len() as u64,
             Self::Binary(_) | Self::Embed(_) | Self::Format(_) | Self::Type(_) | Self::Doc(_) => 1,
         }

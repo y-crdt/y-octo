@@ -1,4 +1,6 @@
-use super::{Builder, NodeId, RawContent, RawNodeKind, RawParent, RawType, ReadDoc, ReadError, TypeId};
+use std::cell::Cell;
+
+use super::{Builder, MapChain, NodeId, RawContent, RawNodeKind, RawParent, RawType, ReadDoc, ReadError, TypeId};
 use crate::{
     Id, JwstCodecError, StateVector,
     doc::{
@@ -6,14 +8,31 @@ use crate::{
     },
 };
 
-pub(super) fn resolve(mut builder: Builder) -> Result<ReadDoc, ReadError> {
-    builder.integrate_all()?;
-    builder.apply_delete_set()?;
+pub(super) fn resolve(builder: Builder) -> Result<ReadDoc, ReadError> {
+    resolve_inner::<false>(builder)
+}
+
+pub(super) fn resolve_partial(builder: Builder) -> Result<ReadDoc, ReadError> {
+    resolve_inner::<true>(builder)
+}
+
+fn resolve_inner<const ALLOW_INCOMPLETE: bool>(mut builder: Builder) -> Result<ReadDoc, ReadError> {
+    builder.integrate_all::<ALLOW_INCOMPLETE>()?;
+    builder.apply_delete_set::<ALLOW_INCOMPLETE>()?;
     builder.freeze()
 }
 
 impl Builder {
-    pub(super) fn integrate_all(&mut self) -> Result<(), ReadError> {
+    #[inline]
+    fn charge_steps(&mut self, steps: usize) -> Result<(), ReadError> {
+        self.remaining_steps = self
+            .remaining_steps
+            .checked_sub(steps)
+            .ok_or(ReadError::ResourceLimit("integration steps"))?;
+        Ok(())
+    }
+
+    pub(super) fn integrate_all<const ALLOW_INCOMPLETE: bool>(&mut self) -> Result<(), ReadError> {
         let mut order = IntegrationOrder::new(&self.clients);
         let mut state = StateVector::default();
         let mut stack = Vec::new();
@@ -28,6 +47,12 @@ impl Builder {
 
             let local_clock = state.get(&node.id.client);
             if node.id.clock > local_clock {
+                if ALLOW_INCOMPLETE {
+                    order.block_client(node.id.client);
+                    order.unwind_blocked(&mut stack, &self.nodes);
+                    current = order.next(self);
+                    continue;
+                }
                 return Err(ReadError::IncompleteSnapshot("client clock gap"));
             }
             if node.id.clock.saturating_add(node.len) <= local_clock {
@@ -39,12 +64,33 @@ impl Builder {
                 stack.push(node_id);
                 current = order.next_for(self, dependency);
                 if current.is_none() {
-                    return Err(ReadError::IncompleteSnapshot("missing struct dependency"));
+                    if ALLOW_INCOMPLETE {
+                        order.unwind_blocked(&mut stack, &self.nodes);
+                        current = order.next(self);
+                    } else {
+                        return Err(ReadError::IncompleteSnapshot("missing struct dependency"));
+                    }
                 }
                 continue;
             }
 
+            // `scan` (`decoder::v1`) rejects duplicate client blocks and
+            // enforces strictly monotonic, non-overlapping clocks within each
+            // client block; `ReadDoc` starts from an empty `StateVector` and
+            // `split_node` only splits already-integrated `< local_clock`
+            // prefixes, so partial overlap cannot occur here. Keep defensive
+            // blocking in release builds.
             if node.id.clock != local_clock {
+                if ALLOW_INCOMPLETE {
+                    debug_assert!(
+                        false,
+                        "wire decoder guarantees monotonic non-overlapping client structs"
+                    );
+                    order.block_client(node.id.client);
+                    order.unwind_blocked(&mut stack, &self.nodes);
+                    current = order.next(self);
+                    continue;
+                }
                 return Err(ReadError::IncompleteSnapshot("overlapping client structs"));
             }
             let end = node.id.clock.checked_add(node.len).ok_or(ReadError::InvalidUpdate(
@@ -64,21 +110,46 @@ impl Builder {
             current = stack.pop().or_else(|| order.next(self));
         }
 
-        if !stack.is_empty() {
-            return Err(ReadError::IncompleteSnapshot("unresolved struct dependencies"));
-        }
-        for (client, nodes) in &self.clients {
-            let Some(last) = nodes.last().map(|id| &self.nodes[*id as usize]) else {
-                continue;
-            };
-            let expected = last.id.clock.saturating_add(last.len);
-            if state.get(client) < expected
-                && nodes
-                    .iter()
-                    .any(|id| self.nodes[*id as usize].kind() != RawNodeKind::Skip)
-            {
-                return Err(ReadError::IncompleteSnapshot("unintegrated client structs"));
+        if !ALLOW_INCOMPLETE {
+            if !stack.is_empty() {
+                return Err(ReadError::IncompleteSnapshot("unresolved struct dependencies"));
             }
+            for (client, nodes) in &self.clients {
+                let Some(last) = nodes.last().map(|id| &self.nodes[*id as usize]) else {
+                    continue;
+                };
+                let expected = last.id.clock.saturating_add(last.len);
+                if state.get(client) < expected
+                    && nodes
+                        .iter()
+                        .any(|id| self.nodes[*id as usize].kind() != RawNodeKind::Skip)
+                {
+                    return Err(ReadError::IncompleteSnapshot("unintegrated client structs"));
+                }
+            }
+        } else {
+            debug_assert!(stack.is_empty());
+            let mut incomplete = false;
+            self.clients.retain(|&client, nodes| {
+                let client_state = state.get(&client);
+                let prefix_len = if client_state == 0 {
+                    0
+                } else {
+                    nodes.partition_point(|&id| self.nodes[id as usize].id.clock < client_state)
+                };
+                if nodes[prefix_len..]
+                    .iter()
+                    .any(|&id| self.nodes[id as usize].kind() != RawNodeKind::Skip)
+                {
+                    incomplete = true;
+                }
+                if prefix_len == 0 {
+                    return false;
+                }
+                nodes.truncate(prefix_len);
+                true
+            });
+            self.incomplete |= incomplete;
         }
         Ok(())
     }
@@ -165,30 +236,32 @@ impl Builder {
         }
         self.nodes[node_id as usize].set_parent(parent);
 
-        if let (Some(parent), RawContent::Type(inner)) = (parent, &self.nodes[node_id as usize].content)
-            && self.type_is_ancestor(*inner, parent)
-        {
-            return Err(ReadError::InvalidUpdate(JwstCodecError::InvalidParent));
+        if let (Some(parent), RawContent::Type(inner)) = (parent, &self.nodes[node_id as usize].content) {
+            let inner = *inner;
+            if self.type_is_ancestor(inner, parent)? {
+                return Err(ReadError::InvalidUpdate(JwstCodecError::InvalidParent));
+            }
         }
         Ok(())
     }
 
-    fn type_is_ancestor(&self, target: TypeId, mut current: TypeId) -> bool {
+    fn type_is_ancestor(&mut self, target: TypeId, mut current: TypeId) -> Result<bool, ReadError> {
         let mut remaining = self.types.len();
         while remaining > 0 {
+            self.charge_steps(1)?;
             if current == target {
-                return true;
+                return Ok(true);
             }
             let Some(owner) = self.types[current as usize].owner else {
-                return false;
+                return Ok(false);
             };
             let Some(parent) = self.nodes[owner as usize].parent() else {
-                return false;
+                return Ok(false);
             };
             current = parent;
             remaining -= 1;
         }
-        true
+        Ok(true)
     }
 
     fn get_or_create_root(&mut self, key: u32) -> Result<TypeId, ReadError> {
@@ -235,24 +308,55 @@ impl Builder {
             let conflict = if let Some(left) = left {
                 self.nodes[left as usize].right()
             } else if let Some(key) = parent_sub {
-                self.types[parent_id as usize]
-                    .map
-                    .get(&key)
-                    .copied()
-                    .map(|id| self.map_head(id))
+                self.types[parent_id as usize].map.get(&key).map(|chain| chain.head)
             } else {
                 self.types[parent_id as usize].start
             };
             let this = self.conflict_item(node_id);
-            left = find_conflict_left(
+            let remaining_steps = Cell::new(self.remaining_steps);
+            let steps_exhausted = Cell::new(false);
+            let nodes = &self.nodes;
+            let clients = &self.clients;
+            let charge = || {
+                let rem = remaining_steps.get();
+                if rem == 0 {
+                    steps_exhausted.set(true);
+                    return false;
+                }
+                remaining_steps.set(rem - 1);
+                true
+            };
+            let result = find_conflict_left(
                 this,
                 left,
                 conflict,
                 right,
-                |id| Some(self.conflict_item(*id)),
-                |id| self.nodes[*id as usize].right(),
-                |id| self.locate(id).ok().map(|(_, node_id)| self.nodes[node_id as usize].id),
-            )?;
+                |id| {
+                    if !charge() {
+                        return None;
+                    }
+                    let node = &nodes[*id as usize];
+                    Some(ConflictItem {
+                        id: node.id,
+                        origin_left: node.origin_left(),
+                        origin_right: node.origin_right(),
+                    })
+                },
+                |id| nodes[*id as usize].right(),
+                |id| {
+                    if !charge() {
+                        return None;
+                    }
+                    locate_in(clients, nodes, id)
+                        .ok()
+                        .map(|(_, node_id)| nodes[node_id as usize].id)
+                },
+            );
+            self.remaining_steps = remaining_steps.get();
+            if steps_exhausted.get() {
+                return Err(ReadError::ResourceLimit("integration steps"));
+            }
+            left = result?;
         }
 
         if let Some(left_id) = left {
@@ -260,11 +364,7 @@ impl Builder {
             self.nodes[left_id as usize].set_right(Some(node_id));
             self.nodes[node_id as usize].set_left(Some(left_id));
         } else if let Some(key) = parent_sub {
-            right = self.types[parent_id as usize]
-                .map
-                .get(&key)
-                .copied()
-                .map(|id| self.map_head(id));
+            right = self.types[parent_id as usize].map.get(&key).map(|chain| chain.head);
             self.nodes[node_id as usize].set_left(None);
         } else {
             right = self.types[parent_id as usize].start.replace(node_id);
@@ -278,11 +378,35 @@ impl Builder {
         self.nodes[node_id as usize].set_integrated(true);
 
         let mut overwritten = None;
-        if right.is_none()
-            && let Some(key) = parent_sub
-        {
-            self.types[parent_id as usize].map.insert(key, node_id);
-            overwritten = self.nodes[node_id as usize].left();
+        if let Some(key) = parent_sub {
+            match (left.is_none(), right.is_none()) {
+                (true, true) => {
+                    self.types[parent_id as usize].map.insert(
+                        key,
+                        MapChain {
+                            head: node_id,
+                            tail: node_id,
+                        },
+                    );
+                }
+                (true, false) => {
+                    self.types[parent_id as usize]
+                        .map
+                        .get_mut(&key)
+                        .expect("non-empty map chain exists when right is some")
+                        .head = node_id;
+                }
+                (false, true) => {
+                    let chain = self.types[parent_id as usize]
+                        .map
+                        .get_mut(&key)
+                        .expect("non-empty map chain exists when left is some");
+                    debug_assert_eq!(Some(chain.tail), left);
+                    overwritten = Some(chain.tail);
+                    chain.tail = node_id;
+                }
+                (false, false) => {}
+            }
         }
 
         let parent_deleted = self.types[parent_id as usize]
@@ -296,15 +420,6 @@ impl Builder {
         Ok(())
     }
 
-    // Map entries point to the winning tail, not the start of the conflict
-    // chain.
-    fn map_head(&self, mut node_id: NodeId) -> NodeId {
-        while let Some(left) = self.nodes[node_id as usize].left() {
-            node_id = left;
-        }
-        node_id
-    }
-
     fn conflict_item(&self, node_id: NodeId) -> ConflictItem {
         let node = &self.nodes[node_id as usize];
         ConflictItem {
@@ -315,18 +430,7 @@ impl Builder {
     }
 
     fn locate(&self, id: Id) -> Result<(usize, NodeId), ReadError> {
-        let nodes = self
-            .clients
-            .get(&id.client)
-            .ok_or(ReadError::IncompleteSnapshot("struct client not found"))?;
-        let index = find_clock_segment(nodes.len(), id.clock, |index| {
-            nodes.get(index).map(|id| {
-                let node = &self.nodes[*id as usize];
-                (node.id.clock, node.len)
-            })
-        })
-        .ok_or(ReadError::IncompleteSnapshot("struct clock not found"))?;
-        Ok((index, nodes[index]))
+        locate_in(&self.clients, &self.nodes, id)
     }
 
     fn split_right(&mut self, id: Id) -> Result<NodeId, ReadError> {
@@ -350,6 +454,8 @@ impl Builder {
     }
 
     fn split_node(&mut self, client: u64, index: usize, offset: u64) -> Result<(NodeId, NodeId), ReadError> {
+        let shifted = self.clients[&client].len().saturating_sub(index + 1);
+        self.charge_steps(1 + shifted / super::SLOT_SHIFTS_PER_STEP)?;
         let left_id = self.clients[&client][index];
         let right_id = self.split_off(client, left_id, offset)?;
         self.clients.get_mut(&client).unwrap().insert(index + 1, right_id);
@@ -400,16 +506,24 @@ impl Builder {
         {
             self.nodes[old_right as usize].set_left(Some(right_id));
         }
+        if original.integrated()
+            && original.right().is_none()
+            && let (Some(parent_id), Some(key)) = (original.parent(), original.parent_sub())
+            && let Some(chain) = self.types[parent_id as usize].map.get_mut(&key)
+            && chain.tail == left_id
+        {
+            chain.tail = right_id;
+        }
         self.nodes.push(right);
         Ok(right_id)
     }
 
-    pub(super) fn apply_delete_set(&mut self) -> Result<(), ReadError> {
+    pub(super) fn apply_delete_set<const ALLOW_INCOMPLETE: bool>(&mut self) -> Result<(), ReadError> {
         let delete_sets = DeleteSet::from_flat_ranges(std::mem::take(&mut self.deletes));
         let mut clients = delete_sets.keys().copied().collect::<Vec<_>>();
         clients.sort_unstable();
         for client in clients {
-            self.apply_client_deletes(client, &delete_sets[&client])?;
+            self.apply_client_deletes::<ALLOW_INCOMPLETE>(client, &delete_sets[&client])?;
         }
         Ok(())
     }
@@ -417,10 +531,20 @@ impl Builder {
     /// Applies one client's sorted ranges in a single pass over its nodes,
     /// rebuilding the node index so a split never shifts the nodes after it.
     /// On error the index is left incomplete: the builder is dropped then.
-    fn apply_client_deletes(&mut self, client: u64, ranges: &OrderRange) -> Result<(), ReadError> {
+    fn apply_client_deletes<const ALLOW_INCOMPLETE: bool>(
+        &mut self,
+        client: u64,
+        ranges: &OrderRange,
+    ) -> Result<(), ReadError> {
         const NOT_FOUND: ReadError = ReadError::IncompleteSnapshot("struct clock not found");
 
         let Some(nodes) = self.clients.get_mut(&client) else {
+            if ALLOW_INCOMPLETE {
+                if !ranges.is_empty() {
+                    self.incomplete = true;
+                }
+                return Ok(());
+            }
             return Err(ReadError::IncompleteSnapshot("delete-set client not found"));
         };
         let nodes = std::mem::take(nodes);
@@ -430,9 +554,21 @@ impl Builder {
         let mut current = rest.next();
 
         for range in ranges {
-            if range.end > state {
-                return Err(ReadError::IncompleteSnapshot("delete-set range exceeds state"));
-            }
+            let range = if ALLOW_INCOMPLETE {
+                let split = y_octo_core::pending::split_delete_range(range.start, range.end, state);
+                if split.pending.is_some() {
+                    self.incomplete = true;
+                }
+                let Some(applicable) = split.applicable else {
+                    break;
+                };
+                applicable.start..applicable.end
+            } else {
+                if range.end > state {
+                    return Err(ReadError::IncompleteSnapshot("delete-set range exceeds state"));
+                }
+                range
+            };
 
             // keep the nodes before the range, then cut the one it starts in
             let node = loop {
@@ -551,6 +687,7 @@ impl Builder {
         let mut pending = vec![node_id];
         let mut visited = 0usize;
         while let Some(node_id) = pending.pop() {
+            self.charge_steps(1)?;
             if self.nodes[node_id as usize].deleted() {
                 continue;
             }
@@ -566,6 +703,7 @@ impl Builder {
             let mut cursor = self.types[ty as usize].start;
             let mut remaining = self.nodes.len();
             while let Some(child) = cursor {
+                self.charge_steps(1)?;
                 pending.push(child);
                 cursor = self.nodes[child as usize].right();
                 if remaining == 0 {
@@ -573,10 +711,28 @@ impl Builder {
                 }
                 remaining -= 1;
             }
-            pending.extend(self.types[ty as usize].map.values().copied());
+            pending.extend(self.types[ty as usize].map.values().map(|chain| chain.tail));
         }
         Ok(())
     }
+}
+
+fn locate_in(
+    clients: &crate::doc::ClientMap<Vec<NodeId>>,
+    nodes: &[super::RawNode],
+    id: Id,
+) -> Result<(usize, NodeId), ReadError> {
+    let client_nodes = clients
+        .get(&id.client)
+        .ok_or(ReadError::IncompleteSnapshot("struct client not found"))?;
+    let index = find_clock_segment(client_nodes.len(), id.clock, |index| {
+        client_nodes.get(index).map(|id| {
+            let node = &nodes[*id as usize];
+            (node.id.clock, node.len)
+        })
+    })
+    .ok_or(ReadError::IncompleteSnapshot("struct clock not found"))?;
+    Ok((index, client_nodes[index]))
 }
 
 struct IntegrationOrder {
@@ -614,5 +770,15 @@ impl IntegrationOrder {
             *cursor += 1;
         }
         result
+    }
+
+    fn block_client(&mut self, client: u64) {
+        self.cursors.insert(client, usize::MAX);
+    }
+
+    fn unwind_blocked(&mut self, stack: &mut Vec<NodeId>, nodes: &[super::RawNode]) {
+        for id in stack.drain(..) {
+            self.block_client(nodes[id as usize].id.client);
+        }
     }
 }

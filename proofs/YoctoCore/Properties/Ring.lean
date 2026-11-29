@@ -1,13 +1,15 @@
 /-
-The ring of words behind the timeline of a client
-(`y_octo_core::client_blocks`): the word a block is kept as, the slot of a
-block in a ring, the moves of a run of words by one slot, and the blocks a
-ring holds.
+The two-level chunked array of words behind the timeline of a client
+(`y_octo_core::client_blocks`): the word a block is kept as, the chunked
+representation `blocksOf`, and the pure slice/chunk helpers (`eff_len`,
+`slide_up`, `slide_down`, `tag_of`, `same_kind_slice`, `same_kind_chunks`,
+`deleted_word`, `next_non_empty`, `prev_non_empty`, `sum_prefix_len`,
+`count_before`, `search_in_chunk`).
 
 `blocksOf` reads any values of the fields of a `ClientBlocksCore` as a list of
-blocks, the way `ClientBlocksCore::ring` does. The theorems of
-`ClientBlocks.lean` are about that list, so none of them assumes anything
-about the representation.
+blocks (`((cb.chunks.flatMap (·.take 256)).take 4294967295).map blockOf`), so
+none of the theorems in `ClientBlocks.lean` assumes anything about the
+representation.
 -/
 import Aeneas
 import YoctoCore.Code.Types
@@ -32,6 +34,11 @@ theorem ok_of_spec {α : Type} {m : Result α} {p : α → Prop} (h : spec m p) 
   | ret r => exact ⟨r, rfl, (spec_ok r).mp h⟩
   | vis i k => exact ((spec_vis i k).mp h).elim
   | div => exact (spec_div.mp h).elim
+
+@[simp]
+theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) :
+    (alloc.vec.Vec.deref v).val = v.val := by
+  simp [alloc.vec.Vec.deref]
 
 theorem get?_at {α : Type} {l : List α} {i : Nat} {x : α} (h : i < l.length) (hx : x = l[i]) :
     l[i]? = some x := by
@@ -118,6 +125,11 @@ theorem get?_resize (l : List α) (n p : Nat) (x : α) (h : l.length ≤ n) :
     by_cases hk : l.length + k < n
     · rw [ite_eq_left hk, get?_replicate, ite_eq_left (by omega)]
     · rw [ite_eq_right hk, get?_replicate, ite_eq_right (by omega)]
+
+/-- A list truncated by `resize`. -/
+theorem resize_take (l : List α) (n : Nat) (x : α) (h : n ≤ l.length) :
+    l.resize n x = l.take n := by
+  simp [List.resize, Nat.sub_eq_zero_of_le h]
 
 /-- The list `f 0, …, f (n - 1)`. -/
 def tabulate (f : Nat → α) : Nat → List α
@@ -396,68 +408,23 @@ theorem pack_spec (b : client_blocks.BlockRefCore) :
     client_blocks.pack b ⦃ w => blockOf w = b ⦄ :=
   spec_mono (pack_code b) (fun _ h => blockOf_of_code h)
 
-/-! ## Slots -/
+/-- The block in a slot; the block of the word 0 past the last slot. -/
+def blockAt (l : List Std.U128) (p : Nat) : client_blocks.BlockRefCore :=
+  match l[p]? with
+  | some w => blockOf w
+  | none => blockOf 0#u128
 
-/-- The slot of the block `i` of a ring of `cap` slots whose first block is in
-the slot `head`: the blocks follow each other from `head` to the last slot and
-on from slot 0. -/
-def slotOf (cap head i : Nat) : Nat :=
-  if i < cap - head then head + i else i - (cap - head)
+theorem blockAt_of_get? {l : List Std.U128} {p : Nat} {w : Std.U128} (h : l[p]? = some w) :
+    blockAt l p = blockOf w := by
+  unfold blockAt
+  rw [h]
 
-theorem slotOf_lt {cap head i : Nat} (h : i < cap - head) : slotOf cap head i = head + i := by
-  unfold slotOf
-  rw [ite_eq_left h]
+theorem blockAt_congr {l l' : List Std.U128} {p q : Nat} (h : l[p]? = l'[q]?) :
+    blockAt l p = blockAt l' q := by
+  unfold blockAt
+  rw [h]
 
-theorem slotOf_ge {cap head i : Nat} (h : ¬ i < cap - head) :
-    slotOf cap head i = i - (cap - head) := by
-  unfold slotOf
-  rw [ite_eq_right h]
-
-theorem slotOf_lt_cap {cap head i : Nat} (hh : head ≤ cap) (hi : i < cap) :
-    slotOf cap head i < cap := by
-  by_cases h : i < cap - head
-  · rw [slotOf_lt h]
-    omega
-  · rw [slotOf_ge h]
-    omega
-
-@[step]
-theorem slot_of_spec (cap head index : Std.Usize) (h : head.val ≤ cap.val)
-    (hi : index.val < cap.val) :
-    client_blocks.slot_of cap head index ⦃ r =>
-      r.val = slotOf cap.val head.val index.val ∧ r.val < cap.val ⦄ := by
-  unfold client_blocks.slot_of
-  step as ⟨tail, htail⟩
-  have htv : tail.val = cap.val - head.val := by scalar_tac
-  by_cases hlt : index < tail
-  · simp only [hlt, ↓reduceIte]
-    have hc : index.val < cap.val - head.val := by scalar_tac
-    step as ⟨r, hr⟩
-    rw [slotOf_lt hc]
-    exact ⟨by scalar_tac, by scalar_tac⟩
-  · simp only [hlt, ↓reduceIte]
-    have hc : ¬ index.val < cap.val - head.val := by scalar_tac
-    step as ⟨r, hr⟩
-    rw [slotOf_ge hc]
-    exact ⟨by scalar_tac, by scalar_tac⟩
-
-@[step]
-theorem slot_before_spec (cap head : Std.Usize) (h : head.val < cap.val) :
-    client_blocks.slot_before cap head ⦃ r =>
-      r.val = (if head.val = 0 then cap.val - 1 else head.val - 1) ∧ r.val < cap.val ⦄ := by
-  unfold client_blocks.slot_before
-  by_cases h0 : head = 0#usize
-  · have h0' : (head = 0#usize) = True := eq_true h0
-    simp only [h0', ↓reduceIte]
-    have hv : head.val = 0 := by scalar_tac
-    step as ⟨r, hr⟩
-    rw [ite_eq_left hv]
-    exact ⟨by scalar_tac, by scalar_tac⟩
-  · simp only [h0, ↓reduceIte]
-    have hv : ¬ head.val = 0 := by scalar_tac
-    step as ⟨r, hr⟩
-    rw [ite_eq_right hv]
-    exact ⟨by scalar_tac, by scalar_tac⟩
+/-! ## Bounds and clamping -/
 
 @[step]
 theorem at_most_spec (n most : Std.Usize) :
@@ -470,14 +437,251 @@ theorem at_most_spec (n most : Std.Usize) :
     scalar_tac
 
 @[step]
-theorem at_least_spec (n least : Std.Usize) :
-    client_blocks.at_least n least ⦃ r => r.val = max n.val least.val ⦄ := by
-  unfold client_blocks.at_least
-  by_cases h : n < least
-  · simp only [h, ↓reduceIte, spec_ok]
-    scalar_tac
-  · simp only [h, ↓reduceIte, spec_ok]
-    scalar_tac
+theorem eff_len_spec (chunk : Slice Std.U128) :
+    client_blocks.eff_len chunk ⦃ r => r.val = min chunk.val.length 256 ⦄ := by
+  unfold client_blocks.eff_len
+  simp only [client_blocks.CHUNK_CAP]
+  step as ⟨r, hr⟩
+  rw [Slice.len_val] at hr
+  scalar_tac
+
+/-! ## The chunked timeline model -/
+
+/-- Effective words of one chunk, clamped to `CHUNK_CAP` (256). -/
+def chunkWords (v : alloc.vec.Vec Std.U128) : List Std.U128 := v.val.take 256
+
+/-- Concatenation of all chunks' effective words. -/
+def allWords (chunks : List (alloc.vec.Vec Std.U128)) : List Std.U128 :=
+  chunks.flatMap chunkWords
+
+/-- Words of a timeline, capped at `MAX_BLOCKS` (4,294,967,295). -/
+def wordsOf (cb : client_blocks.ClientBlocksCore) : List Std.U128 :=
+  (allWords cb.chunks.val).take 4294967295
+
+/-- The blocks of a timeline, in the order of their clocks. Total on every
+value of the fields: no representation invariant is needed. -/
+def blocksOf (cb : client_blocks.ClientBlocksCore) : List client_blocks.BlockRefCore :=
+  (wordsOf cb).map blockOf
+
+/-- Total effective words strictly before chunk `k`. -/
+def prefixLen (chunks : List (alloc.vec.Vec Std.U128)) (k : Nat) : Nat :=
+  (allWords (chunks.take k)).length
+
+theorem length_chunkWords (v : alloc.vec.Vec Std.U128) :
+    (chunkWords v).length = min v.val.length 256 := by
+  simp [chunkWords, Nat.min_comm]
+
+theorem length_chunkWords_le (v : alloc.vec.Vec Std.U128) :
+    (chunkWords v).length ≤ 256 := by
+  rw [length_chunkWords]
+  omega
+
+theorem get?_take_ge {α : Type} (l : List α) {n i : Nat} (h : n ≤ i) :
+    (l.take n)[i]? = none :=
+  get?_none (by rw [List.length_take]; omega)
+
+theorem get?_chunkWords (v : alloc.vec.Vec Std.U128) (o : Nat) :
+    (chunkWords v)[o]? = if o < 256 then v.val[o]? else none := by
+  unfold chunkWords
+  by_cases h : o < 256
+  · rw [ite_eq_left h, List.getElem?_take_of_lt h]
+  · rw [ite_eq_right h, get?_take_ge _ (by omega)]
+
+theorem get?_chunkWords_lt {v : alloc.vec.Vec Std.U128} {o : Nat}
+    (h : o < (chunkWords v).length) :
+    (chunkWords v)[o]? = v.val[o]? := by
+  have h256 : o < 256 := Nat.lt_of_lt_of_le h (length_chunkWords_le v)
+  rw [get?_chunkWords, ite_eq_left h256]
+
+theorem allWords_nil : allWords [] = [] := rfl
+
+theorem allWords_cons (v : alloc.vec.Vec Std.U128) (rest : List (alloc.vec.Vec Std.U128)) :
+    allWords (v :: rest) = chunkWords v ++ allWords rest := rfl
+
+theorem allWords_append (a b : List (alloc.vec.Vec Std.U128)) :
+    allWords (a ++ b) = allWords a ++ allWords b := by
+  simp [allWords, List.flatMap_append]
+
+theorem length_allWords_append (a b : List (alloc.vec.Vec Std.U128)) :
+    (allWords (a ++ b)).length = (allWords a).length + (allWords b).length := by
+  rw [allWords_append, List.length_append]
+
+theorem allWords_split (chunks : List (alloc.vec.Vec Std.U128)) (k : Nat) :
+    allWords chunks = allWords (chunks.take k) ++ allWords (chunks.drop k) := by
+  rw [← allWords_append, List.take_append_drop]
+
+theorem allWords_split_at {chunks : List (alloc.vec.Vec Std.U128)} {c : Nat}
+    {v : alloc.vec.Vec Std.U128} (hc : chunks[c]? = some v) :
+    allWords chunks =
+      allWords (chunks.take c) ++ chunkWords v ++ allWords (chunks.drop (c + 1)) := by
+  have hlt : c < chunks.length := get?_lt hc
+  have hdrop : chunks.drop c = v :: chunks.drop (c + 1) := by
+    rw [List.drop_eq_getElem_cons hlt]
+    have hv : chunks[c] = v := by
+      have := List.getElem?_eq_getElem hlt
+      rw [hc] at this
+      exact Option.some.inj this.symm
+    rw [hv]
+  rw [allWords_split chunks c, hdrop, allWords_cons, List.append_assoc]
+
+theorem prefixLen_zero (chunks : List (alloc.vec.Vec Std.U128)) :
+    prefixLen chunks 0 = 0 := rfl
+
+theorem prefixLen_all (chunks : List (alloc.vec.Vec Std.U128)) {k : Nat}
+    (hk : chunks.length ≤ k) :
+    prefixLen chunks k = (allWords chunks).length := by
+  unfold prefixLen
+  rw [List.take_of_length_le hk]
+
+theorem prefixLen_succ {chunks : List (alloc.vec.Vec Std.U128)} {c : Nat}
+    {v : alloc.vec.Vec Std.U128} (hc : chunks[c]? = some v) :
+    prefixLen chunks (c + 1) = prefixLen chunks c + (chunkWords v).length := by
+  unfold prefixLen
+  rw [take_succ_get hc, length_allWords_append]
+  simp [allWords]
+
+theorem prefixLen_le_mul : ∀ (chunks : List (alloc.vec.Vec Std.U128)) (k : Nat),
+    prefixLen chunks k ≤ k * 256
+  | chunks, 0 => by simp [prefixLen_zero]
+  | chunks, k + 1 => by
+    have ih := prefixLen_le_mul chunks k
+    by_cases hk : k < chunks.length
+    · obtain ⟨v, hv⟩ := get?_some hk
+      rw [prefixLen_succ hv]
+      have hle := length_chunkWords_le v
+      omega
+    · have hge : chunks.length ≤ k := Nat.le_of_not_lt hk
+      have e1 : prefixLen chunks (k + 1) = (allWords chunks).length :=
+        prefixLen_all chunks (by omega)
+      have e2 : prefixLen chunks k = (allWords chunks).length :=
+        prefixLen_all chunks hge
+      omega
+
+theorem prefixLen_mono (chunks : List (alloc.vec.Vec Std.U128)) {a b : Nat} (hab : a ≤ b) :
+    prefixLen chunks a ≤ prefixLen chunks b := by
+  induction b with
+  | zero =>
+    have ha : a = 0 := by omega
+    rw [ha]
+  | succ b ih =>
+    by_cases e : a = b + 1
+    · rw [e]
+    · have hle : a ≤ b := by omega
+      have h1 := ih hle
+      by_cases hb : b < chunks.length
+      · obtain ⟨v, hv⟩ := get?_some hb
+        rw [prefixLen_succ hv]
+        omega
+      · rw [prefixLen_all chunks (by omega : chunks.length ≤ b + 1),
+            ← prefixLen_all chunks (Nat.le_of_not_lt hb)]
+        exact h1
+
+theorem prefixLen_le_allWords (chunks : List (alloc.vec.Vec Std.U128)) (k : Nat) :
+    prefixLen chunks k ≤ (allWords chunks).length := by
+  have h := allWords_split chunks k
+  have hl : (allWords chunks).length =
+      (allWords (chunks.take k)).length + (allWords (chunks.drop k)).length := by
+    rw [h, List.length_append]
+  unfold prefixLen
+  omega
+
+theorem prefixLen_eq_between {chunks : List (alloc.vec.Vec Std.U128)} {a b : Nat}
+    (hab : a ≤ b)
+    (hemp : ∀ k, a ≤ k → k < b → ∀ v, chunks[k]? = some v → (chunkWords v).length = 0) :
+    prefixLen chunks a = prefixLen chunks b := by
+  induction b with
+  | zero =>
+    have ha : a = 0 := by omega
+    rw [ha]
+  | succ b ih =>
+    by_cases e : a = b + 1
+    · rw [e]
+    · have h1 := ih (by omega) (fun k hk1 hk2 => hemp k hk1 (by omega))
+      by_cases hb : b < chunks.length
+      · obtain ⟨v, hv⟩ := get?_some hb
+        rw [prefixLen_succ hv, hemp b (by omega) (by omega) v hv, Nat.add_zero]
+        exact h1
+      · rw [prefixLen_all chunks (by omega : chunks.length ≤ b + 1),
+            ← prefixLen_all chunks (Nat.le_of_not_lt hb)]
+        exact h1
+
+theorem get?_allWords_at {chunks : List (alloc.vec.Vec Std.U128)} {c o : Nat}
+    {v : alloc.vec.Vec Std.U128} (hc : chunks[c]? = some v) (ho : o < (chunkWords v).length) :
+    (allWords chunks)[prefixLen chunks c + o]? = v.val[o]? := by
+  rw [allWords_split_at hc, List.append_assoc]
+  unfold prefixLen
+  rw [get?_append_right, get?_append_left ho, get?_chunkWords_lt ho]
+
+theorem get?_allWords_at_some {chunks : List (alloc.vec.Vec Std.U128)} {c o : Nat}
+    {v : alloc.vec.Vec Std.U128} {w : Std.U128} (hc : chunks[c]? = some v)
+    (ho : o < (chunkWords v).length) (hw : v.val[o]? = some w) :
+    (allWords chunks)[prefixLen chunks c + o]? = some w := by
+  rw [get?_allWords_at hc ho, hw]
+
+theorem length_wordsOf (cb : client_blocks.ClientBlocksCore) :
+    (wordsOf cb).length = min (allWords cb.chunks.val).length 4294967295 := by
+  simp [wordsOf, Nat.min_comm]
+
+theorem length_blocksOf (cb : client_blocks.ClientBlocksCore) :
+    (blocksOf cb).length = min (allWords cb.chunks.val).length 4294967295 := by
+  simp [blocksOf, length_wordsOf]
+
+theorem length_blocksOf_le (cb : client_blocks.ClientBlocksCore) :
+    (blocksOf cb).length ≤ 4294967295 := by
+  rw [length_blocksOf]
+  omega
+
+theorem get?_wordsOf (cb : client_blocks.ClientBlocksCore) (i : Nat) :
+    (wordsOf cb)[i]? = if i < 4294967295 then (allWords cb.chunks.val)[i]? else none := by
+  unfold wordsOf
+  by_cases h : i < 4294967295
+  · rw [ite_eq_left h, List.getElem?_take_of_lt h]
+  · rw [ite_eq_right h, get?_take_ge _ (by omega)]
+
+theorem get?_blocksOf (cb : client_blocks.ClientBlocksCore) (i : Nat) :
+    (blocksOf cb)[i]? = ((wordsOf cb)[i]?).map blockOf := by
+  simp [blocksOf]
+
+theorem get?_blocksOf_at {cb : client_blocks.ClientBlocksCore} {c o : Nat}
+    {v : alloc.vec.Vec Std.U128} {w : Std.U128} (hc : cb.chunks.val[c]? = some v)
+    (ho : o < (chunkWords v).length) (hcap : prefixLen cb.chunks.val c + o < 4294967295)
+    (hw : v.val[o]? = some w) :
+    (blocksOf cb)[prefixLen cb.chunks.val c + o]? = some (blockOf w) := by
+  rw [get?_blocksOf, get?_wordsOf, ite_eq_left hcap, get?_allWords_at_some hc ho hw]
+  rfl
+
+/-- Every index `< (allWords chunks).length` lies in some chunk `(c, o)`. -/
+theorem exists_chunk_of_allWords :
+    ∀ (chunks : List (alloc.vec.Vec Std.U128)) (i : Nat), i < (allWords chunks).length →
+      ∃ c o v, chunks[c]? = some v ∧ o < (chunkWords v).length ∧ prefixLen chunks c + o = i
+  | [], i, hi => by simp [allWords] at hi
+  | v :: rest, i, hi => by
+    rw [allWords_cons, List.length_append] at hi
+    by_cases h : i < (chunkWords v).length
+    · exact ⟨0, i, v, rfl, h, by simp [prefixLen_zero]⟩
+    · obtain ⟨c, o, w, hcw, ho, hidx⟩ :=
+        exists_chunk_of_allWords rest (i - (chunkWords v).length) (by omega)
+      refine ⟨c + 1, o, w, hcw, ho, ?_⟩
+      show (allWords ((v :: rest).take (c + 1))).length + o = i
+      rw [List.take_succ_cons, allWords_cons, List.length_append]
+      unfold prefixLen at hidx
+      omega
+
+theorem allWords_chunk_idx_lt {chunks : List (alloc.vec.Vec Std.U128)} {c1 o1 c2 o2 : Nat}
+    {v1 v2 : alloc.vec.Vec Std.U128} (hc1 : chunks[c1]? = some v1) (_hc2 : chunks[c2]? = some v2)
+    (ho1 : o1 < (chunkWords v1).length) (hlt : c1 < c2) :
+    prefixLen chunks c1 + o1 < prefixLen chunks c2 + o2 := by
+  have h1 := prefixLen_succ hc1
+  have h2 := prefixLen_mono chunks (by omega : c1 + 1 ≤ c2)
+  omega
+
+theorem allWords_of_empty_chunks {chunks : List (alloc.vec.Vec Std.U128)}
+    (h : ∀ (c : Nat) (v : alloc.vec.Vec Std.U128), chunks[c]? = some v → (chunkWords v).length = 0) :
+    allWords chunks = [] := by
+  apply List.eq_nil_of_length_eq_zero
+  rw [← prefixLen_all chunks (Nat.le_refl _),
+      ← prefixLen_eq_between (Nat.zero_le chunks.length) (fun k _ _ v hv => h k v hv),
+      prefixLen_zero]
 
 /-! ## A run of words moved by one slot -/
 
@@ -645,239 +849,6 @@ theorem slide_down_spec (s : Slice Std.U128) :
     intro p
     rw [ite_eq_right (by scalar_tac)]
 
-/-! ## How much a full ring grows -/
-
-theorem room_loop_spec (cap size : Std.Usize)
-    (hinv : 4 ≤ size.val ∧ size.val ≤ 4294967294) :
-    client_blocks.room_loop cap size ⦃ r => 4 ≤ r.val ∧ r.val ≤ 4294967294 ⦄ := by
-  unfold client_blocks.room_loop
-  refine loop.spec_decr_nat
-    (fun (k : Std.Usize) => 4294967296 - k.val)
-    (fun (k : Std.Usize) => 4 ≤ k.val ∧ k.val ≤ 4294967294)
-    (fun (r : Std.Usize) => 4 ≤ r.val ∧ r.val ≤ 4294967294)
-    _ size ?_ hinv
-  intro k ⟨hk4, hkm⟩
-  unfold client_blocks.room_loop.body
-  simp only [client_blocks.MAX_BLOCKS]
-  by_cases hle : k <= cap
-  · simp only [hle, ↓reduceIte]
-    step as ⟨i, hi⟩
-    have hiv : i.val = 2147483647 := by scalar_tac
-    by_cases hle2 : k <= i
-    · simp only [hle2, ↓reduceIte]
-      have hkv : k.val ≤ 2147483647 := by scalar_tac
-      step as ⟨k1, hk1⟩
-      have hk1v : k1.val = k.val * 2 := by scalar_tac
-      exact ⟨by omega, by omega, by omega⟩
-    · simp only [hle2, ↓reduceIte, spec_ok]
-      exact ⟨hk4, hkm⟩
-  · simp only [hle, ↓reduceIte, spec_ok]
-    exact ⟨hk4, hkm⟩
-
-/-- `room`: at least one slot, and no more than a ring of `MAX_BLOCKS` slots
-has. -/
-@[step]
-theorem room_spec (cap : Std.Usize) (h : cap.val < 4294967295) :
-    client_blocks.room cap ⦃ r => 1 ≤ r.val ∧ cap.val + r.val ≤ 4294967295 ⦄ := by
-  unfold client_blocks.room
-  step with room_loop_spec cap 4#usize ⟨by scalar_tac, by scalar_tac⟩ as ⟨size, hs4, hsm⟩
-  simp only [client_blocks.MAX_BLOCKS]
-  by_cases hgt : size > cap
-  · simp only [hgt, ↓reduceIte]
-    step as ⟨r, hr⟩
-    exact ⟨by scalar_tac, by scalar_tac⟩
-  · simp only [hgt, ↓reduceIte]
-    step as ⟨r, hr⟩
-    exact ⟨by scalar_tac, by scalar_tac⟩
-
-/-- `growth`: a full ring takes on at least one slot and stays within
-`MAX_BLOCKS`. -/
-@[step]
-theorem growth_spec (cap wrapped : Std.Usize) (h : cap.val < 4294967295) :
-    client_blocks.growth cap wrapped ⦃ g => 1 ≤ g.val ∧ cap.val + g.val ≤ 4294967295 ⦄ := by
-  unfold client_blocks.growth
-  simp only [client_blocks.MORE_SLOTS]
-  step as ⟨i, hi⟩
-  step as ⟨i1, h1, h2⟩
-  step as ⟨g, hg⟩
-  have hiv : 64 ≤ i.val := by scalar_tac
-  exact ⟨by scalar_tac, by scalar_tac⟩
-
-/-! ## The blocks of a ring -/
-
-/-- The slots of the ring: no more than `MAX_BLOCKS`. -/
-def capOf (cb : client_blocks.ClientBlocksCore) : Nat := min cb.buf.val.length 4294967295
-
-/-- The slot of the first block: one of the slots of the ring. -/
-def firstOf (cb : client_blocks.ClientBlocksCore) : Nat :=
-  if cb.head.val < capOf cb then cb.head.val else 0
-
-/-- The number of blocks: no more than the ring has slots. -/
-def countOf (cb : client_blocks.ClientBlocksCore) : Nat := min cb.len.val (capOf cb)
-
-/-- The block in a slot; the block of the word 0 past the last slot. -/
-def blockAt (l : List Std.U128) (p : Nat) : client_blocks.BlockRefCore :=
-  match l[p]? with
-  | some w => blockOf w
-  | none => blockOf 0#u128
-
-theorem blockAt_of_get? {l : List Std.U128} {p : Nat} {w : Std.U128} (h : l[p]? = some w) :
-    blockAt l p = blockOf w := by
-  unfold blockAt
-  rw [h]
-
-theorem blockAt_congr {l l' : List Std.U128} {p q : Nat} (h : l[p]? = l'[q]?) :
-    blockAt l p = blockAt l' q := by
-  unfold blockAt
-  rw [h]
-
-/-- The blocks of a timeline, in the order of their clocks: the blocks of the
-ring the fields are read as. -/
-def blocksOf (cb : client_blocks.ClientBlocksCore) : List client_blocks.BlockRefCore :=
-  tabulate (fun i => blockAt cb.buf.val (slotOf (capOf cb) (firstOf cb) i)) (countOf cb)
-
-theorem capOf_le_length (cb : client_blocks.ClientBlocksCore) : capOf cb ≤ cb.buf.val.length := by
-  unfold capOf
-  omega
-
-theorem capOf_le_max (cb : client_blocks.ClientBlocksCore) : capOf cb ≤ 4294967295 := by
-  unfold capOf
-  omega
-
-theorem firstOf_le (cb : client_blocks.ClientBlocksCore) : firstOf cb ≤ capOf cb := by
-  unfold firstOf
-  by_cases h : cb.head.val < capOf cb
-  · rw [ite_eq_left h]
-    omega
-  · rw [ite_eq_right h]
-    omega
-
-theorem countOf_le (cb : client_blocks.ClientBlocksCore) : countOf cb ≤ capOf cb := by
-  unfold countOf
-  omega
-
-theorem length_blocksOf (cb : client_blocks.ClientBlocksCore) :
-    (blocksOf cb).length = countOf cb :=
-  length_tabulate _ _
-
-theorem get?_blocksOf (cb : client_blocks.ClientBlocksCore) (i : Nat) :
-    (blocksOf cb)[i]? =
-      if i < countOf cb then some (blockAt cb.buf.val (slotOf (capOf cb) (firstOf cb) i))
-      else none :=
-  get?_tabulate _ _ _
-
-/-- The blocks of a ring are the list that has its block in every place. -/
-theorem blocksOf_ext {cb : client_blocks.ClientBlocksCore}
-    {l : List client_blocks.BlockRefCore} (hlen : l.length = countOf cb)
-    (h : ∀ i : Nat, i < countOf cb →
-      l[i]? = some (blockAt cb.buf.val (slotOf (capOf cb) (firstOf cb) i))) :
-    blocksOf cb = l := by
-  apply ext_get?
-  intro i
-  rw [get?_blocksOf]
-  by_cases hi : i < countOf cb
-  · rw [ite_eq_left hi, h i hi]
-  · rw [ite_eq_right hi]
-    exact (get?_none (by omega)).symm
-
-/-- What fields that say what the ring is are read as. -/
-theorem reads_of {cb : client_blocks.ClientBlocksCore} {c h n : Nat}
-    (hc : cb.buf.val.length = c) (hmax : c ≤ 4294967295) (hh : cb.head.val = h)
-    (hhc : h < c ∨ h = 0) (hn : cb.len.val = n) (hnc : n ≤ c) :
-    capOf cb = c ∧ firstOf cb = h ∧ countOf cb = n := by
-  have e : capOf cb = c := by
-    unfold capOf
-    omega
-  refine ⟨e, ?_, ?_⟩
-  · unfold firstOf
-    rw [e, hh]
-    by_cases hlt : h < c
-    · rw [ite_eq_left hlt]
-    · rw [ite_eq_right hlt]
-      omega
-  · unfold countOf
-    rw [e, hn]
-    omega
-
-/-- `ring` answers the ring the fields are read as. -/
-@[step]
-theorem ring_spec (cb : client_blocks.ClientBlocksCore) :
-    client_blocks.ClientBlocksCore.ring cb ⦃ cap head len =>
-      cap.val = capOf cb ∧ head.val = firstOf cb ∧ len.val = countOf cb ⦄ := by
-  unfold client_blocks.ClientBlocksCore.ring
-  simp only [client_blocks.MAX_BLOCKS]
-  step as ⟨cap, hcap⟩
-  have hc : cap.val = capOf cb := by
-    unfold capOf
-    scalar_tac
-  step with UScalar.cast_inBounds_spec UScalarTy.Usize cb.head (by scalar_tac) as ⟨head, hhead⟩
-  step with UScalar.cast_inBounds_spec UScalarTy.Usize cb.len (by scalar_tac) as ⟨i, hi⟩
-  step as ⟨len, hlen⟩
-  have hl : len.val = countOf cb := by
-    unfold countOf
-    scalar_tac
-  by_cases hlt : head < cap
-  · simp only [hlt, ↓reduceIte, spec_ok, uncurry'_pair]
-    refine ⟨hc, ?_, hl⟩
-    unfold firstOf
-    rw [ite_eq_left (by scalar_tac)]
-    exact hhead
-  · simp only [hlt, ↓reduceIte, spec_ok, uncurry'_pair]
-    refine ⟨hc, ?_, hl⟩
-    unfold firstOf
-    rw [ite_eq_right (by scalar_tac)]
-    rfl
-
-/-! ## A ring in the order of its slots -/
-
-/-- The number of blocks is `len`, and no more than there are slots: `len`
-itself is no more than `MAX_BLOCKS`. -/
-theorem countOf_eq (cb : client_blocks.ClientBlocksCore) :
-    countOf cb = min cb.len.val cb.buf.val.length := by
-  unfold countOf capOf
-  have h : cb.len.val ≤ 4294967295 := by scalar_tac
-  omega
-
-theorem firstOf_plain {cb : client_blocks.ClientBlocksCore} (h : cb.head.val = 0) :
-    firstOf cb = 0 := by
-  unfold firstOf
-  rw [h]
-  by_cases hc : 0 < capOf cb
-  · rw [ite_eq_left hc]
-  · rw [ite_eq_right hc]
-
-/-- A slot of a ring that starts at its first slot is the slot of its index. -/
-theorem slot_plain {cb : client_blocks.ClientBlocksCore} (h : cb.head.val = 0) {i : Nat}
-    (hi : i < capOf cb) : slotOf (capOf cb) (firstOf cb) i = i := by
-  rw [firstOf_plain h, slotOf_lt (by omega)]
-  omega
-
-theorem get?_blocksOf_plain {cb : client_blocks.ClientBlocksCore} (h : cb.head.val = 0)
-    {i : Nat} (hi : i < countOf cb) : (blocksOf cb)[i]? = some (blockAt cb.buf.val i) := by
-  have hcl := countOf_le cb
-  rw [get?_blocksOf, ite_eq_left hi, slot_plain h (by omega)]
-
-/-- The blocks of words, word by word. -/
-theorem get?_words (a b : List Std.U128) (i : Nat) (hi : i < a.length + b.length) :
-    ((a ++ b).map blockOf)[i]? =
-      some (if i < a.length then blockAt a i else blockAt b (i - a.length)) := by
-  rw [List.getElem?_map]
-  by_cases h : i < a.length
-  · rw [ite_eq_left h, List.getElem?_append_left h]
-    obtain ⟨w, hw⟩ := get?_some h
-    rw [hw, blockAt_of_get? hw]
-    rfl
-  · rw [ite_eq_right h, List.getElem?_append_right (by omega)]
-    obtain ⟨w, hw⟩ := get?_some (by omega : i - a.length < b.length)
-    rw [hw, blockAt_of_get? hw]
-    rfl
-
-/-- A block of a part of a list of words is the block of the list there. -/
-theorem blockAt_slice (l : List Std.U128) {a b k : Nat} (hb : b ≤ l.length) (hk : a + k < b) :
-    blockAt (l.slice a b) k = blockAt l (a + k) := by
-  apply blockAt_congr
-  rw [get?_slice _ _ _ _ hb, ite_eq_left hk]
-
 /-! ## The tag of a kind -/
 
 /-- The tag of a kind: one number a kind of block. -/
@@ -963,23 +934,6 @@ theorem tag_of_spec (w : Std.U128) :
     have ht : tag.val ≤ 3 := by scalar_tac
     scalar_tac
 
-/-- `same_kind_words`: whether the blocks of two words are of the same kind,
-by their tags. -/
-@[step]
-theorem same_kind_words_spec (a b : Std.U128) :
-    client_blocks.same_kind_words a b ⦃ r =>
-      (r = true ↔ tagOfKind (blockOf a).kind = tagOfKind (blockOf b).kind) ⦄ := by
-  unfold client_blocks.same_kind_words
-  step as ⟨i, hi⟩
-  step as ⟨i1, hi1⟩
-  simp only [decide_eq_true_eq]
-  constructor
-  · intro h
-    rw [← hi, ← hi1, h]
-  · intro h
-    apply UScalar.eq_of_val_eq
-    rw [hi, hi1, h]
-
 /-- `deleted_word`: whether the block of a word is anything but a live item. -/
 @[step]
 theorem deleted_word_spec (w : Std.U128) :
@@ -999,7 +953,345 @@ theorem deleted_word_spec (w : Std.U128) :
     rw [← hi, hc]
     scalar_tac
 
-/-! ## The search on a slice -/
+theorem same_kind_slice_loop_spec (words : Slice Std.U128) (tag : Std.U64) (i : Std.Usize)
+    (hi : i.val ≤ words.val.length) :
+    client_blocks.same_kind_slice_loop words tag i ⦃ r =>
+      r = true ↔ ∀ j, i.val ≤ j → j < words.val.length →
+        ∀ w, words.val[j]? = some w → tagOfKind (blockOf w).kind = tag.val ⦄ := by
+  unfold client_blocks.same_kind_slice_loop
+  refine loop.spec_decr_nat
+    (fun (k : Std.Usize) => words.val.length - k.val)
+    (fun (k : Std.Usize) =>
+      i.val ≤ k.val ∧ k.val ≤ words.val.length ∧
+      ∀ j, i.val ≤ j → j < k.val → ∀ w, words.val[j]? = some w →
+        tagOfKind (blockOf w).kind = tag.val)
+    (fun (r : Bool) =>
+      r = true ↔ ∀ j, i.val ≤ j → j < words.val.length →
+        ∀ w, words.val[j]? = some w → tagOfKind (blockOf w).kind = tag.val)
+    _ i ?_ ⟨Nat.le_refl _, hi, fun _ h1 h2 => by omega⟩
+  intro k ⟨hik, hkl, hprev⟩
+  unfold client_blocks.same_kind_slice_loop.body
+  simp only
+  by_cases hlt : k < Slice.len words
+  · simp only [hlt, ↓reduceIte]
+    have hkv : k.val < words.val.length := by
+      have := Slice.len_val words
+      scalar_tac
+    step as ⟨w, hw⟩
+    have hgw : words.val[k.val]? = some w := get?_at hkv hw
+    step as ⟨t, ht⟩
+    by_cases hne : (t != tag) = true
+    · rw [ite_eq_left hne]
+      simp only [spec_ok]
+      have htne : t.val ≠ tag.val := by
+        intro hc
+        have heq : t = tag := UScalar.eq_of_val_eq hc
+        simp [heq] at hne
+      constructor
+      · intro hc; cases hc
+      · intro hall
+        exact absurd (hall k.val hik hkv w hgw) (by rw [← ht]; exact htne)
+    · rw [ite_eq_right hne]
+      have hteq : t.val = tag.val := by simpa using hne
+      step as ⟨k1, hk1⟩
+      refine ⟨by scalar_tac, by scalar_tac, ?_, by scalar_tac⟩
+      intro j hj1 hj2 w' hw'
+      by_cases ej : j = k.val
+      · rw [ej, hgw] at hw'
+        cases hw'
+        rw [← ht, hteq]
+      · exact hprev j hj1 (by scalar_tac) w' hw'
+  · simp only [hlt, ↓reduceIte, spec_ok]
+    have hke : k.val = words.val.length := by
+      have := Slice.len_val words
+      scalar_tac
+    constructor
+    · intro _ j hj1 hj2 w hw
+      exact hprev j hj1 (by omega) w hw
+    · intro _; trivial
+
+@[step]
+theorem same_kind_slice_spec (words : Slice Std.U128) (tag : Std.U64) :
+    client_blocks.same_kind_slice words tag ⦃ r =>
+      r = true ↔ ∀ j, j < words.val.length →
+        ∀ w, words.val[j]? = some w → tagOfKind (blockOf w).kind = tag.val ⦄ := by
+  unfold client_blocks.same_kind_slice
+  refine spec_mono (same_kind_slice_loop_spec words tag 0#usize (by scalar_tac)) ?_
+  intro r hr
+  rw [hr]
+  constructor
+  · intro h j hj w hw
+    exact h j (by scalar_tac) hj w hw
+  · intro h j _ hj w hw
+    exact h j hj w hw
+
+theorem same_kind_chunks_loop_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (to_ : Std.Usize) (tag : Std.U64) (c : Std.Usize)
+    (hcb : c.val ≤ to_.val) (htb : to_.val ≤ chunks.val.length) :
+    client_blocks.same_kind_chunks_loop chunks to_ tag c ⦃ r =>
+      r = true ↔ ∀ k, c.val ≤ k → k < to_.val →
+        ∀ v, chunks.val[k]? = some v →
+        ∀ o, o < (chunkWords v).length →
+        ∀ w, v.val[o]? = some w → tagOfKind (blockOf w).kind = tag.val ⦄ := by
+  unfold client_blocks.same_kind_chunks_loop
+  refine loop.spec_decr_nat
+    (fun (k : Std.Usize) => to_.val - k.val)
+    (fun (k : Std.Usize) =>
+      c.val ≤ k.val ∧ k.val ≤ to_.val ∧
+      ∀ j, c.val ≤ j → j < k.val → ∀ v, chunks.val[j]? = some v →
+        ∀ o, o < (chunkWords v).length → ∀ w, v.val[o]? = some w →
+        tagOfKind (blockOf w).kind = tag.val)
+    (fun (r : Bool) =>
+      r = true ↔ ∀ j, c.val ≤ j → j < to_.val → ∀ v, chunks.val[j]? = some v →
+        ∀ o, o < (chunkWords v).length → ∀ w, v.val[o]? = some w →
+        tagOfKind (blockOf w).kind = tag.val)
+    _ c ?_ ⟨Nat.le_refl _, hcb, fun _ h1 h2 => by omega⟩
+  intro k ⟨hck, hkt, hprev⟩
+  unfold client_blocks.same_kind_chunks_loop.body
+  simp only
+  by_cases hlt : k < to_
+  · simp only [hlt, ↓reduceIte]
+    have hkv : k.val < chunks.val.length := by scalar_tac
+    step as ⟨v, hv⟩
+    have hgv : chunks.val[k.val]? = some v := get?_at hkv hv
+    step as ⟨clen, hclen⟩
+    have hclv : clen.val = (chunkWords v).length := by
+      rw [length_chunkWords]; simpa using hclen
+    have hclle : clen.val ≤ v.val.length := by
+      have := length_chunkWords v; omega
+    step as ⟨s1, hs1⟩
+    have hs1v : s1.val = v.val.slice 0 clen.val := by
+      simpa using hs1
+    have hs1len : s1.val.length = (chunkWords v).length := by
+      rw [hs1v, List.slice_length]; omega
+    step as ⟨b, hb⟩
+    by_cases hbt : b = true
+    · simp only [hbt, ↓reduceIte]
+      have hcur := hb.mp hbt
+      step as ⟨k1, hk1⟩
+      refine ⟨by scalar_tac, by scalar_tac, ?_, by scalar_tac⟩
+      intro j hj1 hj2 v' hv' o ho w hw
+      by_cases ej : j = k.val
+      · rw [ej, hgv] at hv'
+        cases hv'
+        have hs1g : s1.val[o]? = some w := by
+          rw [hs1v, get?_slice v.val 0 clen.val o hclle, ite_eq_left (by omega)]
+          simpa using hw
+        exact hcur o (by omega) w hs1g
+      · exact hprev j hj1 (by scalar_tac) v' hv' o ho w hw
+    · simp only [hbt, Bool.false_eq_true, ↓reduceIte, spec_ok]
+      constructor
+      · intro hc; cases hc
+      · intro hall
+        apply hbt
+        apply hb.mpr
+        intro o ho w hw
+        rw [hs1v, get?_slice v.val 0 clen.val o hclle, ite_eq_left (by omega)] at hw
+        simp only [Nat.zero_add] at hw
+        exact hall k.val hck (by scalar_tac) v hgv o (by omega) w hw
+  · simp only [hlt, ↓reduceIte, spec_ok]
+    have hke : k.val = to_.val := by scalar_tac
+    constructor
+    · intro _ j hj1 hj2
+      exact hprev j hj1 (by omega)
+    · intro _; trivial
+
+@[step]
+theorem same_kind_chunks_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (from_ to_ : Std.Usize) (tag : Std.U64)
+    (hft : from_.val ≤ to_.val) (htb : to_.val ≤ chunks.val.length) :
+    client_blocks.same_kind_chunks chunks from_ to_ tag ⦃ r =>
+      r = true ↔ ∀ k, from_.val ≤ k → k < to_.val →
+        ∀ v, chunks.val[k]? = some v →
+        ∀ o, o < (chunkWords v).length →
+        ∀ w, v.val[o]? = some w → tagOfKind (blockOf w).kind = tag.val ⦄ :=
+  same_kind_chunks_loop_spec chunks to_ tag from_ hft htb
+
+/-! ## Non-empty chunk scans and prefix sums -/
+
+theorem next_non_empty_loop_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (limit i : Std.Usize) (hil : i.val ≤ limit.val) (hlb : limit.val ≤ chunks.val.length) :
+    client_blocks.next_non_empty_loop chunks limit i ⦃ o =>
+      (o = none ∧ ∀ k, i.val ≤ k → k < limit.val →
+        ∀ v, chunks.val[k]? = some v → (chunkWords v).length = 0) ∨
+      (∃ c v, o = some c ∧ i.val ≤ c.val ∧ c.val < limit.val ∧
+        chunks.val[c.val]? = some v ∧ 0 < (chunkWords v).length ∧
+        ∀ k, i.val ≤ k → k < c.val →
+          ∀ v', chunks.val[k]? = some v' → (chunkWords v').length = 0) ⦄ := by
+  unfold client_blocks.next_non_empty_loop
+  refine loop.spec_decr_nat
+    (fun (k : Std.Usize) => limit.val - k.val)
+    (fun (k : Std.Usize) =>
+      i.val ≤ k.val ∧ k.val ≤ limit.val ∧
+      ∀ j, i.val ≤ j → j < k.val → ∀ v, chunks.val[j]? = some v → (chunkWords v).length = 0)
+    (fun (o : Option Std.Usize) =>
+      (o = none ∧ ∀ k, i.val ≤ k → k < limit.val →
+        ∀ v, chunks.val[k]? = some v → (chunkWords v).length = 0) ∨
+      (∃ c v, o = some c ∧ i.val ≤ c.val ∧ c.val < limit.val ∧
+        chunks.val[c.val]? = some v ∧ 0 < (chunkWords v).length ∧
+        ∀ k, i.val ≤ k → k < c.val →
+          ∀ v', chunks.val[k]? = some v' → (chunkWords v').length = 0))
+    _ i ?_ ⟨Nat.le_refl _, hil, fun _ h1 h2 => by omega⟩
+  intro k ⟨hik, hkl, hprev⟩
+  unfold client_blocks.next_non_empty_loop.body
+  simp only
+  by_cases hlt : k < limit
+  · simp only [hlt, ↓reduceIte]
+    have hkv : k.val < chunks.val.length := by scalar_tac
+    step as ⟨v, hv⟩
+    have hgv : chunks.val[k.val]? = some v := get?_at hkv hv
+    step as ⟨clen, hclen⟩
+    have hclv : clen.val = (chunkWords v).length := by rw [length_chunkWords]; simpa using hclen
+    by_cases hpos : clen > 0#usize
+    · simp only [hpos, ↓reduceIte, spec_ok]
+      right
+      exact ⟨k, v, rfl, hik, by scalar_tac, hgv, by scalar_tac, hprev⟩
+    · simp only [hpos, ↓reduceIte]
+      have hz : (chunkWords v).length = 0 := by scalar_tac
+      step as ⟨k1, hk1⟩
+      refine ⟨by scalar_tac, by scalar_tac, ?_, by scalar_tac⟩
+      intro j hj1 hj2 v' hv'
+      by_cases ej : j = k.val
+      · rw [ej, hgv] at hv'; cases hv'; exact hz
+      · exact hprev j hj1 (by scalar_tac) v' hv'
+  · simp only [hlt, ↓reduceIte, spec_ok]
+    have hke : k.val = limit.val := by scalar_tac
+    left
+    exact ⟨trivial, fun j hj1 hj2 => hprev j hj1 (by omega)⟩
+
+@[step]
+theorem next_non_empty_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (from_ limit : Std.Usize) (hfl : from_.val ≤ limit.val) (hlb : limit.val ≤ chunks.val.length) :
+    client_blocks.next_non_empty chunks from_ limit ⦃ o =>
+      (o = none ∧ ∀ k, from_.val ≤ k → k < limit.val →
+        ∀ v, chunks.val[k]? = some v → (chunkWords v).length = 0) ∨
+      (∃ c v, o = some c ∧ from_.val ≤ c.val ∧ c.val < limit.val ∧
+        chunks.val[c.val]? = some v ∧ 0 < (chunkWords v).length ∧
+        ∀ k, from_.val ≤ k → k < c.val →
+          ∀ v', chunks.val[k]? = some v' → (chunkWords v').length = 0) ⦄ :=
+  next_non_empty_loop_spec chunks limit from_ hfl hlb
+
+theorem prev_non_empty_loop_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (limit : Std.Usize) (hlb : limit.val ≤ chunks.val.length) :
+    client_blocks.prev_non_empty_loop chunks limit ⦃ o =>
+      (o = none ∧ ∀ k, k < limit.val →
+        ∀ v, chunks.val[k]? = some v → (chunkWords v).length = 0) ∨
+      (∃ c v, o = some c ∧ c.val < limit.val ∧
+        chunks.val[c.val]? = some v ∧ 0 < (chunkWords v).length ∧
+        ∀ k, c.val < k → k < limit.val →
+          ∀ v', chunks.val[k]? = some v' → (chunkWords v').length = 0) ⦄ := by
+  unfold client_blocks.prev_non_empty_loop
+  refine loop.spec_decr_nat
+    (fun (k : Std.Usize) => k.val)
+    (fun (k : Std.Usize) =>
+      k.val ≤ limit.val ∧
+      ∀ j, k.val ≤ j → j < limit.val → ∀ v, chunks.val[j]? = some v → (chunkWords v).length = 0)
+    (fun (o : Option Std.Usize) =>
+      (o = none ∧ ∀ k, k < limit.val →
+        ∀ v, chunks.val[k]? = some v → (chunkWords v).length = 0) ∨
+      (∃ c v, o = some c ∧ c.val < limit.val ∧
+        chunks.val[c.val]? = some v ∧ 0 < (chunkWords v).length ∧
+        ∀ k, c.val < k → k < limit.val →
+          ∀ v', chunks.val[k]? = some v' → (chunkWords v').length = 0))
+    _ limit ?_ ⟨Nat.le_refl _, fun _ h1 h2 => by omega⟩
+  intro k ⟨hkl, hprev⟩
+  unfold client_blocks.prev_non_empty_loop.body
+  simp only
+  by_cases hpos : k > 0#usize
+  · simp only [hpos, ↓reduceIte]
+    have hkp : 0 < k.val := by scalar_tac
+    step as ⟨k1, hk1⟩
+    have hk1v : k1.val = k.val - 1 := by scalar_tac
+    have hk1l : k1.val < chunks.val.length := by omega
+    step as ⟨v, hv⟩
+    have hgv : chunks.val[k1.val]? = some v := get?_at hk1l hv
+    step as ⟨clen, hclen⟩
+    have hclv : clen.val = (chunkWords v).length := by rw [length_chunkWords]; simpa using hclen
+    by_cases hne : clen > 0#usize
+    · simp only [hne, ↓reduceIte, spec_ok]
+      right
+      exact ⟨k1, v, rfl, by omega, hgv, by scalar_tac, fun j hj1 hj2 => hprev j (by omega) hj2⟩
+    · simp only [hne, ↓reduceIte, spec_ok]
+      have hz : (chunkWords v).length = 0 := by scalar_tac
+      refine ⟨by omega, ?_, by omega⟩
+      intro j hj1 hj2 v' hv'
+      by_cases ej : j = k1.val
+      · rw [ej, hgv] at hv'; cases hv'; exact hz
+      · exact hprev j (by omega) hj2 v' hv'
+  · simp only [hpos, ↓reduceIte, spec_ok]
+    have hk0 : k.val = 0 := by scalar_tac
+    left
+    exact ⟨trivial, fun j hj => hprev j (by omega) hj⟩
+
+@[step]
+theorem prev_non_empty_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (limit : Std.Usize) (hlb : limit.val ≤ chunks.val.length) :
+    client_blocks.prev_non_empty chunks limit ⦃ o =>
+      (o = none ∧ ∀ k, k < limit.val →
+        ∀ v, chunks.val[k]? = some v → (chunkWords v).length = 0) ∨
+      (∃ c v, o = some c ∧ c.val < limit.val ∧
+        chunks.val[c.val]? = some v ∧ 0 < (chunkWords v).length ∧
+        ∀ k, c.val < k → k < limit.val →
+          ∀ v', chunks.val[k]? = some v' → (chunkWords v').length = 0) ⦄ :=
+  prev_non_empty_loop_spec chunks limit hlb
+
+theorem sum_prefix_len_loop_spec (chunks : Slice (alloc.vec.Vec Std.U128))
+    (end_ total i : Std.Usize)
+    (heb : end_.val ≤ chunks.val.length)
+    (hinv : i.val ≤ end_.val ∧ total.val = prefixLen chunks.val i.val ∧ total.val < 4294967295) :
+    client_blocks.sum_prefix_len_loop chunks end_ total i ⦃ r =>
+      r.val = min (prefixLen chunks.val end_.val) 4294967295 ⦄ := by
+  unfold client_blocks.sum_prefix_len_loop
+  refine loop.spec_decr_nat
+    (fun ((_, k) : Std.Usize × Std.Usize) => end_.val - k.val)
+    (fun ((t, k) : Std.Usize × Std.Usize) =>
+      k.val ≤ end_.val ∧ t.val = prefixLen chunks.val k.val ∧ t.val < 4294967295)
+    (fun (r : Std.Usize) => r.val = min (prefixLen chunks.val end_.val) 4294967295)
+    _ (total, i) ?_ hinv
+  intro ⟨t, k⟩ ⟨hke, ht, hltmax⟩
+  unfold client_blocks.sum_prefix_len_loop.body
+  simp only [client_blocks.MAX_BLOCKS]
+  by_cases hlt : k < end_
+  · simp only [hlt, ↓reduceIte]
+    have hkv : k.val < chunks.val.length := by scalar_tac
+    step as ⟨v, hv⟩
+    have hgv : chunks.val[k.val]? = some v := get?_at hkv hv
+    step as ⟨clen, hclen⟩
+    have hclv : clen.val = (chunkWords v).length := by rw [length_chunkWords]; simpa using hclen
+    have hsucc : prefixLen chunks.val (k.val + 1) = t.val + clen.val := by
+      rw [prefixLen_succ hgv, ht, hclv]
+    step as ⟨rem, hrem⟩
+    by_cases hge : rem <= clen
+    · simp only [hge, ↓reduceIte, spec_ok]
+      have h1 : 4294967295 ≤ prefixLen chunks.val (k.val + 1) := by
+        rw [hsucc]; scalar_tac
+      have h2 := prefixLen_mono chunks.val (by scalar_tac : k.val + 1 ≤ end_.val)
+      scalar_tac
+    · simp only [hge, ↓reduceIte]
+      have hsumlt : t.val + clen.val < 4294967295 := by scalar_tac
+      have hmaxu : 4294967295 ≤ Std.Usize.max := by scalar_tac
+      step as ⟨t1, ht1⟩
+      step as ⟨k1, hk1⟩
+      refine ⟨by scalar_tac, ?_, by scalar_tac, by scalar_tac⟩
+      have hk1v : k1.val = k.val + 1 := by scalar_tac
+      rw [hk1v, hsucc]
+      scalar_tac
+  · simp only [hlt, ↓reduceIte, spec_ok]
+    have hkeq : k.val = end_.val := by scalar_tac
+    rw [hkeq] at ht
+    rw [ht]
+    omega
+
+@[step]
+theorem sum_prefix_len_spec (chunks : Slice (alloc.vec.Vec Std.U128)) (end_ : Std.Usize)
+    (heb : end_.val ≤ chunks.val.length) :
+    client_blocks.sum_prefix_len chunks end_ ⦃ r =>
+      r.val = min (prefixLen chunks.val end_.val) 4294967295 ⦄ := by
+  unfold client_blocks.sum_prefix_len
+  exact sum_prefix_len_loop_spec chunks end_ 0#usize 0#usize heb
+    ⟨by scalar_tac, by simp [prefixLen_zero], by scalar_tac⟩
+
+/-! ## The search on a slice and in a chunk -/
 
 /-- The partition point of words whose blocks follow each other. -/
 theorem count_before_loop_spec (words : Slice Std.U128) (clock : Std.U64) (lo hi : Std.Usize)
@@ -1090,5 +1382,86 @@ theorem count_before_spec (words : Slice Std.U128) (clock : Std.U64)
     omega
   · intro j hj1 hj2
     omega
+
+/-- `search_in_chunk`: finds the last word in `words[0..avail]` (where
+`avail = min (min words.length 256) (MAX_BLOCKS - base)`) whose clock is
+`≤ clock`, returning `some (base + off)`, or `none` if none exists. -/
+theorem search_in_chunk_spec (words : Slice Std.U128) (base : Std.Usize) (clock : Std.U64)
+    (hbase : base.val ≤ 4294967295)
+    (hs : ∀ p q : Nat, p < q → q < min (min words.val.length 256) (4294967295 - base.val) →
+      (blockAt words.val p).clock.val < (blockAt words.val q).clock.val) :
+    client_blocks.search_in_chunk words base clock ⦃ o =>
+      let avail := min (min words.val.length 256) (4294967295 - base.val)
+      (o = none ∧ ∀ j, j < avail → clock.val < (blockAt words.val j).clock.val) ∨
+      (∃ r, o = some r ∧ base.val ≤ r.val ∧ r.val < base.val + avail ∧
+        (blockAt words.val (r.val - base.val)).clock.val ≤ clock.val ∧
+        (∀ j, r.val - base.val < j → j < avail → clock.val < (blockAt words.val j).clock.val)) ⦄ := by
+  unfold client_blocks.search_in_chunk
+  simp only [client_blocks.MAX_BLOCKS]
+  step as ⟨el, hel⟩
+  step as ⟨rem, hrem⟩
+  step as ⟨avail, havail⟩
+  have hav : avail.val = min (min words.val.length 256) (4294967295 - base.val) := by
+    scalar_tac
+  have havle : avail.val ≤ words.val.length := by omega
+  have hmaxu : 4294967295 ≤ Std.Usize.max := by scalar_tac
+  by_cases h0 : avail = 0#usize
+  · simp only [h0, ↓reduceIte, spec_ok]
+    have haz : avail.val = 0 := by scalar_tac
+    left
+    exact ⟨trivial, fun j hj => by omega⟩
+  · simp only [h0, ↓reduceIte]
+    have hapos : 0 < avail.val := by scalar_tac
+    step as ⟨last, hlast⟩
+    have hlastv : last.val = avail.val - 1 := by scalar_tac
+    step as ⟨w, hw⟩
+    have hgw : words.val[last.val]? = some w := get?_at (by omega) hw
+    have hbm : blockAt words.val last.val = blockOf w := blockAt_of_get? hgw
+    step as ⟨c, hc⟩
+    by_cases hle : c <= clock
+    · simp only [hle, ↓reduceIte]
+      step as ⟨i5, hi5⟩
+      step as ⟨r, hr⟩
+      have hrv : r.val = base.val + avail.val - 1 := by scalar_tac
+      right
+      refine ⟨r, rfl, by omega, by omega, ?_, fun j hj1 hj2 => by omega⟩
+      have : r.val - base.val = last.val := by omega
+      rw [this, hbm, ← hc]
+      scalar_tac
+    · simp only [hle, ↓reduceIte]
+      step as ⟨s, hs_slice⟩
+      have hsv : s.val = words.val.slice 0 avail.val := by simpa using hs_slice
+      have hslen : s.val.length = avail.val := by rw [hsv, List.slice_length]; omega
+      have hsb : ∀ p, p < avail.val → blockAt s.val p = blockAt words.val p := by
+        intro p hp
+        apply blockAt_congr
+        rw [hsv, get?_slice words.val 0 avail.val p havle, ite_eq_left (by omega)]
+        simp
+      have hs' : ∀ p q, p < q → q < s.val.length →
+          (blockAt s.val p).clock.val < (blockAt s.val q).clock.val := by
+        intro p q hpq hq
+        rw [hsb p (by omega), hsb q (by omega)]
+        exact hs p q hpq (by omega)
+      step with count_before_spec s clock hs' as ⟨after, hafle, hbelow, habove⟩
+      by_cases ha0 : after = 0#usize
+      · simp only [ha0, ↓reduceIte, spec_ok]
+        have haz : after.val = 0 := by scalar_tac
+        left
+        refine ⟨trivial, fun j hj => ?_⟩
+        rw [← hsb j (by omega)]
+        exact habove j (by omega) (by omega)
+      · simp only [ha0, ↓reduceIte]
+        have hap : 0 < after.val := by scalar_tac
+        step as ⟨i5, hi5⟩
+        step as ⟨r, hr⟩
+        have hrv : r.val = base.val + after.val - 1 := by scalar_tac
+        right
+        refine ⟨r, rfl, by omega, by omega, ?_, ?_⟩
+        · have heq : r.val - base.val = after.val - 1 := by omega
+          rw [heq, ← hsb (after.val - 1) (by omega)]
+          exact hbelow (after.val - 1) (by omega)
+        · intro j hj1 hj2
+          rw [← hsb j (by omega)]
+          exact habove j (by omega) (by omega)
 
 end YoctoCore.Properties.Ring

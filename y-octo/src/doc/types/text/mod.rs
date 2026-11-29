@@ -62,8 +62,7 @@ impl Text {
     #[inline]
     pub fn insert<T: ToString>(&mut self, char_index: u64, str: T) -> JwstCodecResult {
         let str = str.to_string();
-        self.as_inner()
-            .write(|store, ty| text_insert(store, ty, char_index, str))
+        self.as_inner().write_text_insert(char_index, str)
     }
 
     pub fn insert_embed<V: Into<Any>>(&mut self, char_index: u64, embed: V) -> JwstCodecResult {
@@ -79,8 +78,7 @@ impl Text {
 
     #[inline]
     pub fn remove(&mut self, char_index: u64, len: u64) -> JwstCodecResult {
-        self.as_inner()
-            .write(|store, ty| text_remove(store, ty, char_index, len))
+        self.as_inner().write_text_remove(char_index, len)
     }
 
     pub fn to_delta(&self) -> TextDelta {
@@ -754,14 +752,29 @@ fn delete_text(store: &mut DocStore, ty: TypeIdx, pos: &mut TextPosition, mut re
         return Ok(());
     }
 
-    check_remove(
-        store,
-        pos.right,
-        pos.offset,
-        remaining,
-        pos.split(&store.type_arena.items),
-    )?;
-    pos.normalize(store)?;
+    if !(store.type_arena.items.check_capacity(2).is_ok() && store.blocks_fit(2)) {
+        check_remove(
+            store,
+            pos.right,
+            pos.offset,
+            remaining,
+            pos.split(&store.type_arena.items),
+        )?;
+    }
+    let mut first_block_pos = None;
+    if pos.offset > 0 {
+        let id = store
+            .type_arena
+            .items
+            .get(pos.right.expect("interior cursor"))
+            .expect("live item")
+            .id;
+        let (left, right, left_pos) = store.split_node_untracked(id, pos.offset)?;
+        pos.left = left.as_item();
+        pos.right = right.as_item();
+        pos.index += std::mem::take(&mut pos.offset);
+        first_block_pos = Some(left_pos + 1);
+    }
     let start = remaining;
     let gap_start = pos.right;
     let start_attrs = pos.attrs.clone();
@@ -775,16 +788,23 @@ fn delete_text(store: &mut DocStore, ty: TypeIdx, pos: &mut TextPosition, mut re
             break;
         };
 
+        let known_pos = first_block_pos.take();
         if indexable {
-            if remaining < item_len {
-                store.split_node(item_id, remaining)?;
+            let block_pos = if remaining < item_len {
+                let (_, _, left_pos) = store.split_node_untracked(item_id, remaining)?;
                 remaining = 0;
+                Some(left_pos)
             } else {
                 remaining -= item_len;
-            }
+                known_pos
+            };
 
             if let Some(item) = item_ref {
-                store.delete_item(item, Some(ty));
+                if let Some(block_pos) = block_pos {
+                    store.delete_item_at_pos(item, Some(ty), block_pos);
+                } else {
+                    store.delete_item(item, Some(ty));
+                }
             }
         }
 

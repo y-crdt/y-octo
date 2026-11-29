@@ -1,4 +1,4 @@
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 
@@ -126,22 +126,29 @@ impl CrdtReader for RawDecoder<'_> {
 // compatible with ydoc v1
 #[derive(Default)]
 pub struct RawEncoder {
-    buffer: Cursor<Vec<u8>>,
+    buffer: Vec<u8>,
 }
 
 impl RawEncoder {
     pub fn into_inner(self) -> Vec<u8> {
-        self.buffer.into_inner()
+        self.buffer
     }
 
     pub(crate) fn write_raw(&mut self, bytes: &[u8]) -> JwstCodecResult {
-        self.buffer.write_all(bytes).map_err(writer::map_write_error)
+        self.buffer.extend_from_slice(bytes);
+        Ok(())
     }
 }
 
 impl CrdtWriter for RawEncoder {
-    fn write_var_u64(&mut self, num: u64) -> JwstCodecResult {
-        write_var_u64(&mut self.buffer, num).map_err(writer::map_write_error)
+    #[inline]
+    fn write_var_u64(&mut self, mut num: u64) -> JwstCodecResult {
+        while num >= 0x80 {
+            self.buffer.push((num as u8) | 0x80);
+            num >>= 7;
+        }
+        self.buffer.push(num as u8);
+        Ok(())
     }
     fn write_var_i32(&mut self, num: i32) -> JwstCodecResult {
         write_var_i32(&mut self.buffer, num).map_err(writer::map_write_error)
@@ -149,14 +156,22 @@ impl CrdtWriter for RawEncoder {
     fn write_var_i64(&mut self, num: i64) -> JwstCodecResult {
         write_var_i64(&mut self.buffer, num).map_err(writer::map_write_error)
     }
+    #[inline]
     fn write_var_string<S: AsRef<str>>(&mut self, s: S) -> JwstCodecResult {
-        write_var_string(&mut self.buffer, s).map_err(writer::map_write_error)
+        let bytes = s.as_ref().as_bytes();
+        self.write_var_u64(bytes.len() as u64)?;
+        self.buffer.extend_from_slice(bytes);
+        Ok(())
     }
+    #[inline]
     fn write_var_buffer(&mut self, buf: &[u8]) -> JwstCodecResult {
-        write_var_buffer(&mut self.buffer, buf).map_err(writer::map_write_error)
+        self.write_var_u64(buf.len() as u64)?;
+        self.buffer.extend_from_slice(buf);
+        Ok(())
     }
+    #[inline]
     fn write_u8(&mut self, num: u8) -> JwstCodecResult {
-        self.buffer.write_u8(num).map_err(writer::map_write_error)?;
+        self.buffer.push(num);
         Ok(())
     }
     fn write_f32_be(&mut self, num: f32) -> JwstCodecResult {

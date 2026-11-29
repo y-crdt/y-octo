@@ -343,7 +343,7 @@ impl<T> ItemSpaceCore<T> {
             if chunk == 0 {
                 self.first.push(Some(item));
             } else if slot % CHUNK_SIZE == 0 {
-                let mut cells = Vec::new();
+                let mut cells = Vec::with_capacity(CHUNK_SIZE);
                 cells.push(Some(item));
                 self.rest.push(cells);
             } else if chunk - 1 < self.rest.len() {
