@@ -26,9 +26,12 @@ impl TypeArena {
         let mut current = id;
         loop {
             let ty = self.get(current).ok_or(JwstCodecError::DocReleased)?;
+            if ty.published && ty.root_name().is_some() {
+                return Ok(None);
+            }
             let carrier = ty.carrier(&self.items);
             if ty.published {
-                if ty.root_name().is_none() && !matches!(carrier, Carrier::Live(item) if !item.deleted()) {
+                if !matches!(carrier, Carrier::Live(item) if !item.deleted()) {
                     return Err(JwstCodecError::InvalidParent);
                 }
                 return Ok(None);

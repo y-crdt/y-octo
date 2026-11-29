@@ -42,7 +42,9 @@ pub fn merge_updates_v1<V: AsRef<[u8]>, I: IntoIterator<Item = V>>(updates: I) -
     let mut combined_ds = DeleteSet::default();
     for update in &decoded {
         combined_ds.merge(&update.delete_set);
-        combined_ds.merge(&update.pending_delete_set);
+        if let Some(pending) = &update.pending {
+            combined_ds.merge(&pending.delete_set);
+        }
     }
 
     let skipped_set: HashSet<Id> = skipped_zero_origins.iter().copied().collect();
@@ -95,7 +97,11 @@ fn validate_update_against_skipped_zeros(
     combined_ds: &DeleteSet,
     colliding_ids: &mut HashSet<Id>,
 ) -> JwstCodecResult<()> {
-    for structs in update.structs.values().chain(update.pending_structs.values()) {
+    for structs in update
+        .structs
+        .values()
+        .chain(update.pending.iter().flat_map(|p| p.structs.values()))
+    {
         for wire in structs {
             let (wire_id, wire_len) = match wire {
                 WireStruct::Gc { id, len } | WireStruct::Skip { id, len } => (*id, *len),
@@ -134,7 +140,11 @@ fn validate_update_against_skipped_zeros(
 #[cold]
 #[inline(never)]
 fn update_references_any(update: &Update, target_ids: &HashSet<Id>) -> bool {
-    for structs in update.structs.values().chain(update.pending_structs.values()) {
+    for structs in update
+        .structs
+        .values()
+        .chain(update.pending.iter().flat_map(|p| p.structs.values()))
+    {
         for wire in structs {
             if let WireStruct::Item(item) = wire {
                 let refs = item.origin_left_id.is_some_and(|id| target_ids.contains(&id))

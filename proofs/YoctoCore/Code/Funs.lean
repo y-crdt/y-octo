@@ -27,35 +27,35 @@ namespace YoctoCore.Code
 @[global_simps, irreducible]
 def client_blocks.MAX_BLOCKS : Std.Usize := 4294967295#usize
 
+/-- [y_octo_core::client_blocks::CHUNK_CAP]
+    Source: 'y-octo-core/src/client_blocks.rs', lines 31:0-31:29 -/
+@[global_simps, irreducible]
+def client_blocks.CHUNK_CAP : Std.Usize := 256#usize
+
+/-- [y_octo_core::client_blocks::MAX_FAST_CHUNKS]
+    Source: 'y-octo-core/src/client_blocks.rs', lines 36:0-36:42 -/
+@[global_simps, irreducible]
+def client_blocks.MAX_FAST_CHUNKS : Std.Usize := 16777214#usize
+
 /-- [y_octo_core::client_blocks::CLOCKS]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 31:0-31:48 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 40:0-40:48 -/
 @[global_simps, irreducible]
 def client_blocks.CLOCKS : Std.U128 := 18446744073709551616#u128
 
 /-- [y_octo_core::client_blocks::SLOTS]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 35:0-35:33 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 44:0-44:33 -/
 @[global_simps, irreducible]
 def client_blocks.SLOTS : Std.U64 := 4294967296#u64
 
-/-- [y_octo_core::client_blocks::FEW_PASSES]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 40:0-40:28 -/
-@[global_simps, irreducible]
-def client_blocks.FEW_PASSES : Std.Usize := 4#usize
-
-/-- [y_octo_core::client_blocks::MORE_SLOTS]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 42:0-42:29 -/
-@[global_simps, irreducible]
-def client_blocks.MORE_SLOTS : Std.Usize := 64#usize
-
 /-- [y_octo_core::client_blocks::{impl core::clone::Clone for y_octo_core::client_blocks::StoreError}::clone]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 44:9-44:14
+    Source: 'y-octo-core/src/client_blocks.rs', lines 46:9-46:14
     Visibility: public -/
 def client_blocks.StoreError.Insts.CoreCloneClone.clone
   (self : client_blocks.StoreError) : Result client_blocks.StoreError := do
   ok self
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::clone::Clone for y_octo_core::client_blocks::StoreError}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 44:9-44:14 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 46:9-46:14 -/
 @[reducible]
 def client_blocks.StoreError.Insts.CoreCloneClone : core.clone.Clone
   client_blocks.StoreError := {
@@ -63,7 +63,7 @@ def client_blocks.StoreError.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::marker::Copy for y_octo_core::client_blocks::StoreError}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 44:16-44:20 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 46:16-46:20 -/
 @[reducible]
 def client_blocks.StoreError.Insts.CoreMarkerCopy : core.marker.Copy
   client_blocks.StoreError := {
@@ -71,7 +71,7 @@ def client_blocks.StoreError.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [y_octo_core::client_blocks::{impl core::clone::Clone for y_octo_core::client_blocks::BlockKindCore}::clone]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 60:9-60:14
+    Source: 'y-octo-core/src/client_blocks.rs', lines 62:9-62:14
     Visibility: public -/
 def client_blocks.BlockKindCore.Insts.CoreCloneClone.clone
   (self : client_blocks.BlockKindCore) :
@@ -80,7 +80,7 @@ def client_blocks.BlockKindCore.Insts.CoreCloneClone.clone
   ok self
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::clone::Clone for y_octo_core::client_blocks::BlockKindCore}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 60:9-60:14 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 62:9-62:14 -/
 @[reducible]
 def client_blocks.BlockKindCore.Insts.CoreCloneClone : core.clone.Clone
   client_blocks.BlockKindCore := {
@@ -88,7 +88,7 @@ def client_blocks.BlockKindCore.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::marker::Copy for y_octo_core::client_blocks::BlockKindCore}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 60:16-60:20 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 62:16-62:20 -/
 @[reducible]
 def client_blocks.BlockKindCore.Insts.CoreMarkerCopy : core.marker.Copy
   client_blocks.BlockKindCore := {
@@ -96,7 +96,7 @@ def client_blocks.BlockKindCore.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::BlockKindCore}::deleted]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 72:4-79:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 74:4-81:5
     Visibility: public -/
 def client_blocks.BlockKindCore.deleted
   (self : client_blocks.BlockKindCore) : Result Bool := do
@@ -107,7 +107,7 @@ def client_blocks.BlockKindCore.deleted
   | client_blocks.BlockKindCore.Skip => ok true
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::BlockKindCore}::item]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 83:4-90:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 85:4-92:5
     Visibility: public -/
 def client_blocks.BlockKindCore.item
   (self : client_blocks.BlockKindCore) : Result (Option Std.U32) := do
@@ -118,7 +118,7 @@ def client_blocks.BlockKindCore.item
   | client_blocks.BlockKindCore.Skip => ok none
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::BlockKindCore}::same_kind]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 95:4-122:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 97:4-124:5
     Visibility: public -/
 def client_blocks.BlockKindCore.same_kind
   (self : client_blocks.BlockKindCore) (other : client_blocks.BlockKindCore) :
@@ -151,14 +151,14 @@ def client_blocks.BlockKindCore.same_kind
     | client_blocks.BlockKindCore.Skip => ok true
 
 /-- [y_octo_core::client_blocks::{impl core::clone::Clone for y_octo_core::client_blocks::BlockRefCore}::clone]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 125:9-125:14
+    Source: 'y-octo-core/src/client_blocks.rs', lines 127:9-127:14
     Visibility: public -/
 def client_blocks.BlockRefCore.Insts.CoreCloneClone.clone
   (self : client_blocks.BlockRefCore) : Result client_blocks.BlockRefCore := do
   ok self
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::clone::Clone for y_octo_core::client_blocks::BlockRefCore}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 125:9-125:14 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 127:9-127:14 -/
 @[reducible]
 def client_blocks.BlockRefCore.Insts.CoreCloneClone : core.clone.Clone
   client_blocks.BlockRefCore := {
@@ -166,7 +166,7 @@ def client_blocks.BlockRefCore.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::marker::Copy for y_octo_core::client_blocks::BlockRefCore}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 125:16-125:20 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 127:16-127:20 -/
 @[reducible]
 def client_blocks.BlockRefCore.Insts.CoreMarkerCopy : core.marker.Copy
   client_blocks.BlockRefCore := {
@@ -174,7 +174,7 @@ def client_blocks.BlockRefCore.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [y_octo_core::client_blocks::kind_code]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 135:0-142:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 137:0-144:1 -/
 def client_blocks.kind_code
   (kind : client_blocks.BlockKindCore) : Result Std.U64 := do
   match kind with
@@ -189,7 +189,7 @@ def client_blocks.kind_code
   | client_blocks.BlockKindCore.Skip => ok 3#u64
 
 /-- [y_octo_core::client_blocks::pack]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 148:0-150:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 150:0-152:1 -/
 def client_blocks.pack
   (block : client_blocks.BlockRefCore) : Result Std.U128 := do
   let i ← client_blocks.kind_code block.kind
@@ -199,14 +199,14 @@ def client_blocks.pack
   i2 + i3
 
 /-- [y_octo_core::client_blocks::clock_of]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 154:0-156:1
+    Source: 'y-octo-core/src/client_blocks.rs', lines 156:0-158:1
     Visibility: public -/
 def client_blocks.clock_of (word : Std.U128) : Result Std.U64 := do
   let i ← word % client_blocks.CLOCKS
   ok (UScalar.cast .U64 i)
 
 /-- [y_octo_core::client_blocks::kind_of]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 161:0-174:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 163:0-176:1 -/
 def client_blocks.kind_of
   (word : Std.U128) : Result client_blocks.BlockKindCore := do
   let i ← word / client_blocks.CLOCKS
@@ -225,7 +225,7 @@ def client_blocks.kind_of
       else ok client_blocks.BlockKindCore.Skip
 
 /-- [y_octo_core::client_blocks::unpack]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 178:0-183:1
+    Source: 'y-octo-core/src/client_blocks.rs', lines 180:0-185:1
     Visibility: public -/
 def client_blocks.unpack
   (word : Std.U128) : Result client_blocks.BlockRefCore := do
@@ -233,43 +233,22 @@ def client_blocks.unpack
   let bkc ← client_blocks.kind_of word
   ok { clock := i, kind := bkc }
 
-/-- [y_octo_core::client_blocks::slot_of]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 188:0-191:1 -/
-def client_blocks.slot_of
-  (cap : Std.Usize) (head : Std.Usize) (index : Std.Usize) :
-  Result Std.Usize
-  := do
-  let tail ← cap - head
-  if index < tail
-  then head + index
-  else index - tail
-
-/-- [y_octo_core::client_blocks::slot_before]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 195:0-197:1 -/
-def client_blocks.slot_before
-  (cap : Std.Usize) (head : Std.Usize) : Result Std.Usize := do
-  if head = 0#usize
-  then cap - 1#usize
-  else head - 1#usize
-
 /-- [y_octo_core::client_blocks::at_most]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 200:0-202:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 188:0-190:1 -/
 def client_blocks.at_most
   (n : Std.Usize) (most : Std.Usize) : Result Std.Usize := do
   if n > most
   then ok most
   else ok n
 
-/-- [y_octo_core::client_blocks::at_least]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 205:0-207:1 -/
-def client_blocks.at_least
-  (n : Std.Usize) (least : Std.Usize) : Result Std.Usize := do
-  if n < least
-  then ok least
-  else ok n
+/-- [y_octo_core::client_blocks::eff_len]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 194:0-196:1 -/
+def client_blocks.eff_len (chunk : Slice Std.U128) : Result Std.Usize := do
+  let i := Slice.len chunk
+  client_blocks.at_most i client_blocks.CHUNK_CAP
 
 /-- [y_octo_core::client_blocks::slide_up]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 221:4-224:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 210:4-213:5 -/
 @[rust_loop_body]
 def client_blocks.slide_up_loop.body
   (words : Slice Std.U128) (j : Std.Usize) :
@@ -284,7 +263,7 @@ def client_blocks.slide_up_loop.body
   else ok (done words)
 
 /-- [y_octo_core::client_blocks::slide_up]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 221:4-224:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 210:4-213:5 -/
 @[rust_loop]
 def client_blocks.slide_up_loop
   (words : Slice Std.U128) (j : Std.Usize) : Result (Slice Std.U128) := do
@@ -293,7 +272,7 @@ def client_blocks.slide_up_loop
     (words, j)
 
 /-- [y_octo_core::client_blocks::slide_up]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 216:0-225:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 205:0-214:1 -/
 def client_blocks.slide_up
   (words : Slice Std.U128) : Result (Slice Std.U128) := do
   let b ← core.slice.Slice.is_empty words
@@ -305,7 +284,7 @@ def client_blocks.slide_up
     client_blocks.slide_up_loop words j
 
 /-- [y_octo_core::client_blocks::slide_down]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 236:4-239:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 225:4-228:5 -/
 @[rust_loop_body]
 def client_blocks.slide_down_loop.body
   (stop : Std.Usize) (words : Slice Std.U128) (i : Std.Usize) :
@@ -320,7 +299,7 @@ def client_blocks.slide_down_loop.body
   else ok (done words)
 
 /-- [y_octo_core::client_blocks::slide_down]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 236:4-239:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 225:4-228:5 -/
 @[rust_loop]
 def client_blocks.slide_down_loop
   (words : Slice Std.U128) (stop : Std.Usize) (i : Std.Usize) :
@@ -331,7 +310,7 @@ def client_blocks.slide_down_loop
     (words, i)
 
 /-- [y_octo_core::client_blocks::slide_down]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 230:0-240:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 219:0-229:1 -/
 def client_blocks.slide_down
   (words : Slice Std.U128) : Result (Slice Std.U128) := do
   let b ← core.slice.Slice.is_empty words
@@ -342,8 +321,67 @@ def client_blocks.slide_down
     let stop ← i - 1#usize
     client_blocks.slide_down_loop words stop 0#usize
 
+/-- [y_octo_core::client_blocks::shift_down_by]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 234:4-237:5 -/
+@[rust_loop_body]
+def client_blocks.shift_down_by_loop.body
+  (gap : Std.Usize) (words : Slice Std.U128) (i : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U128) × Std.Usize) (Slice Std.U128))
+  := do
+  let i1 := Slice.len words
+  if i < i1
+  then
+    let i2 ← Slice.index_usize words i
+    let i3 ← i - gap
+    let s ← Slice.update words i3 i2
+    let i4 ← i + 1#usize
+    ok (cont (s, i4))
+  else ok (done words)
+
+/-- [y_octo_core::client_blocks::shift_down_by]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 234:4-237:5 -/
+@[rust_loop]
+def client_blocks.shift_down_by_loop
+  (words : Slice Std.U128) (gap : Std.Usize) (i : Std.Usize) :
+  Result (Slice Std.U128)
+  := do
+  loop
+    (fun (words1, i1) => client_blocks.shift_down_by_loop.body gap words1 i1)
+    (words, i)
+
+/-- [y_octo_core::client_blocks::shift_down_by]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 232:0-238:1 -/
+@[reducible]
+def client_blocks.shift_down_by
+  (words : Slice Std.U128) («from» : Std.Usize) (gap : Std.Usize) :
+  Result (Slice Std.U128)
+  := do
+  client_blocks.shift_down_by_loop words gap «from»
+
+/-- [y_octo_core::client_blocks::insert_word_in_chunk]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 242:0-249:1 -/
+def client_blocks.insert_word_in_chunk
+  (chunk : alloc.vec.Vec Std.U128) («at» : Std.Usize) (word : Std.U128) :
+  Result (alloc.vec.Vec Std.U128)
+  := do
+  let len := alloc.vec.Vec.len chunk
+  let chunk1 ← alloc.vec.Vec.push chunk word
+  if «at» < len
+  then
+    let i ← len + 1#usize
+    let (s, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
+        Std.U128) chunk1 { start := «at», «end» := i }
+    let s1 ← client_blocks.slide_up s
+    let chunk2 := index_mut_back s1
+    let (_, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
+        chunk2 «at»
+    ok (index_mut_back1 word)
+  else ok chunk1
+
 /-- [y_octo_core::client_blocks::count_before]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 248:4-255:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 257:4-264:5 -/
 @[rust_loop_body]
 def client_blocks.count_before_loop.body
   (words : Slice Std.U128) (clock : Std.U64) (lo : Std.Usize) (hi : Std.Usize)
@@ -364,7 +402,7 @@ def client_blocks.count_before_loop.body
   else ok (done lo)
 
 /-- [y_octo_core::client_blocks::count_before]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 248:4-255:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 257:4-264:5 -/
 @[rust_loop]
 def client_blocks.count_before_loop
   (words : Slice Std.U128) (clock : Std.U64) (lo : Std.Usize) (hi : Std.Usize)
@@ -377,14 +415,14 @@ def client_blocks.count_before_loop
     (lo, hi)
 
 /-- [y_octo_core::client_blocks::count_before]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 245:0-257:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 254:0-266:1 -/
 def client_blocks.count_before
   (words : Slice Std.U128) (clock : Std.U64) : Result Std.Usize := do
   let hi := Slice.len words
   client_blocks.count_before_loop words clock 0#usize hi
 
 /-- [y_octo_core::client_blocks::tag_of]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 261:0-264:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 270:0-273:1 -/
 def client_blocks.tag_of (word : Std.U128) : Result Std.U64 := do
   let i ← word / client_blocks.CLOCKS
   let i1 ← lift (UScalar.cast .U64 i)
@@ -393,64 +431,87 @@ def client_blocks.tag_of (word : Std.U128) : Result Std.U64 := do
   then ok 3#u64
   else ok tag
 
-/-- [y_octo_core::client_blocks::same_kind_words]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 269:0-271:1 -/
-def client_blocks.same_kind_words
-  (a : Std.U128) (b : Std.U128) : Result Bool := do
-  let i ← client_blocks.tag_of a
-  let i1 ← client_blocks.tag_of b
-  ok (i = i1)
-
-/-- [y_octo_core::client_blocks::deleted_word]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 275:0-277:1
-    Visibility: public -/
-def client_blocks.deleted_word (word : Std.U128) : Result Bool := do
-  let i ← client_blocks.tag_of word
-  ok (i != 0#u64)
-
-/-- [y_octo_core::client_blocks::room]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 285:4-287:5 -/
+/-- [y_octo_core::client_blocks::same_kind_slice]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 279:4-286:1 -/
 @[rust_loop_body]
-def client_blocks.room_loop.body
-  (cap : Std.Usize) (size : Std.Usize) :
-  Result (ControlFlow Std.Usize Std.Usize)
+def client_blocks.same_kind_slice_loop.body
+  (words : Slice Std.U128) (tag : Std.U64) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
   := do
-  if size <= cap
+  let i1 := Slice.len words
+  if i < i1
   then
-    let i ← client_blocks.MAX_BLOCKS / 2#usize
-    if size <= i
-    then let size1 ← size * 2#usize
-         ok (cont size1)
-    else ok (done size)
-  else ok (done size)
+    let i2 ← Slice.index_usize words i
+    let i3 ← client_blocks.tag_of i2
+    if i3 != tag
+    then ok (done false)
+    else let i4 ← i + 1#usize
+         ok (cont i4)
+  else ok (done true)
 
-/-- [y_octo_core::client_blocks::room]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 285:4-287:5 -/
+/-- [y_octo_core::client_blocks::same_kind_slice]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 279:4-286:1 -/
 @[rust_loop]
-def client_blocks.room_loop
-  (cap : Std.Usize) (size : Std.Usize) : Result Std.Usize := do
+def client_blocks.same_kind_slice_loop
+  (words : Slice Std.U128) (tag : Std.U64) (i : Std.Usize) : Result Bool := do
   loop
-    (fun size1 => client_blocks.room_loop.body cap size1)
-    size
+    (fun i1 => client_blocks.same_kind_slice_loop.body words tag i1)
+    i
 
-/-- [y_octo_core::client_blocks::room]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 283:0-289:1 -/
-def client_blocks.room (cap : Std.Usize) : Result Std.Usize := do
-  let size ← client_blocks.room_loop cap 4#usize
-  if size > cap
-  then size - cap
-  else client_blocks.MAX_BLOCKS - cap
+/-- [y_octo_core::client_blocks::same_kind_slice]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 277:0-286:1 -/
+@[reducible]
+def client_blocks.same_kind_slice
+  (words : Slice Std.U128) (tag : Std.U64) : Result Bool := do
+  client_blocks.same_kind_slice_loop words tag 0#usize
 
-/-- [y_octo_core::client_blocks::growth]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 295:0-297:1 -/
-def client_blocks.growth
-  (cap : Std.Usize) (wrapped : Std.Usize) : Result Std.Usize := do
-  let i ← client_blocks.at_least wrapped client_blocks.MORE_SLOTS
-  let i1 ← client_blocks.room cap
-  client_blocks.at_most i i1
+/-- [y_octo_core::client_blocks::same_kind_chunks]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 291:4-299:1 -/
+@[rust_loop_body]
+def client_blocks.same_kind_chunks_loop.body
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («to» : Std.Usize)
+  (tag : Std.U64) (c : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  if c < «to»
+  then
+    let v ← Slice.index_usize chunks c
+    let s := alloc.vec.Vec.deref v
+    let clen ← client_blocks.eff_len s
+    let s1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128)
+        v { start := 0#usize, «end» := clen }
+    let b ← client_blocks.same_kind_slice s1 tag
+    if b
+    then let c1 ← c + 1#usize
+         ok (cont c1)
+    else ok (done false)
+  else ok (done true)
+
+/-- [y_octo_core::client_blocks::same_kind_chunks]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 291:4-299:1 -/
+@[rust_loop]
+def client_blocks.same_kind_chunks_loop
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («to» : Std.Usize)
+  (tag : Std.U64) (c : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun c1 => client_blocks.same_kind_chunks_loop.body chunks «to» tag c1)
+    c
+
+/-- [y_octo_core::client_blocks::same_kind_chunks]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 289:0-299:1 -/
+@[reducible]
+def client_blocks.same_kind_chunks
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («from» : Std.Usize)
+  («to» : Std.Usize) (tag : Std.U64) :
+  Result Bool
+  := do
+  client_blocks.same_kind_chunks_loop chunks «to» tag «from»
 
 /-- [y_octo_core::client_blocks::moved_slot]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 301:0-308:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 398:0-405:1 -/
 def client_blocks.moved_slot
   (moved : Slice Std.U32) (slot : Std.U32) : Result (Option Std.U32) := do
   let «at» ← lift (UScalar.cast .Usize slot)
@@ -464,8 +525,53 @@ def client_blocks.moved_slot
     else let i1 ← «to» - 1#u32
          ok (some i1)
 
+/-- [y_octo_core::client_blocks::chunk_slots_moved]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 305:4-316:1 -/
+@[rust_loop_body]
+def client_blocks.chunk_slots_moved_loop.body
+  (words : Slice Std.U128) (take : Std.Usize) (moved : Slice Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  if i < take
+  then
+    let i1 ← Slice.index_usize words i
+    let bkc ← client_blocks.kind_of i1
+    let o ← client_blocks.BlockKindCore.item bkc
+    match o with
+    | none => let i2 ← i + 1#usize
+              ok (cont i2)
+    | some slot =>
+      let o1 ← client_blocks.moved_slot moved slot
+      match o1 with
+      | none => ok (done false)
+      | some _ => let i2 ← i + 1#usize
+                  ok (cont i2)
+  else ok (done true)
+
+/-- [y_octo_core::client_blocks::chunk_slots_moved]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 305:4-316:1 -/
+@[rust_loop]
+def client_blocks.chunk_slots_moved_loop
+  (words : Slice Std.U128) (take : Std.Usize) (moved : Slice Std.U32)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => client_blocks.chunk_slots_moved_loop.body words take moved i1)
+    i
+
+/-- [y_octo_core::client_blocks::chunk_slots_moved]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 303:0-316:1 -/
+@[reducible]
+def client_blocks.chunk_slots_moved
+  (words : Slice Std.U128) (take : Std.Usize) (moved : Slice Std.U32) :
+  Result Bool
+  := do
+  client_blocks.chunk_slots_moved_loop words take moved 0#usize
+
 /-- [y_octo_core::client_blocks::moved_kind]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 312:0-325:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 409:0-422:1 -/
 def client_blocks.moved_kind
   (moved : Slice Std.U32) (kind : client_blocks.BlockKindCore) :
   Result client_blocks.BlockKindCore
@@ -484,114 +590,575 @@ def client_blocks.moved_kind
   | client_blocks.BlockKindCore.Gc => ok client_blocks.BlockKindCore.Gc
   | client_blocks.BlockKindCore.Skip => ok client_blocks.BlockKindCore.Skip
 
+/-- [y_octo_core::client_blocks::rename_chunk_slots]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 322:4-329:5 -/
+@[rust_loop_body]
+def client_blocks.rename_chunk_slots_loop.body
+  (take : Std.Usize) (moved : Slice Std.U32) (words : Slice Std.U128)
+  (i : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U128) × Std.Usize) (Slice Std.U128))
+  := do
+  if i < take
+  then
+    let i1 ← Slice.index_usize words i
+    let block ← client_blocks.unpack i1
+    let bkc ← client_blocks.moved_kind moved block.kind
+    let i2 ← client_blocks.pack { block with kind := bkc }
+    let s ← Slice.update words i i2
+    let i3 ← i + 1#usize
+    ok (cont (s, i3))
+  else ok (done words)
+
+/-- [y_octo_core::client_blocks::rename_chunk_slots]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 322:4-329:5 -/
+@[rust_loop]
+def client_blocks.rename_chunk_slots_loop
+  (words : Slice Std.U128) (take : Std.Usize) (moved : Slice Std.U32)
+  (i : Std.Usize) :
+  Result (Slice Std.U128)
+  := do
+  loop
+    (fun (words1, i1) => client_blocks.rename_chunk_slots_loop.body take moved
+      words1 i1)
+    (words, i)
+
+/-- [y_octo_core::client_blocks::rename_chunk_slots]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 320:0-330:1 -/
+@[reducible]
+def client_blocks.rename_chunk_slots
+  (words : Slice Std.U128) (take : Std.Usize) (moved : Slice Std.U32) :
+  Result (Slice Std.U128)
+  := do
+  client_blocks.rename_chunk_slots_loop words take moved 0#usize
+
+/-- [y_octo_core::client_blocks::deleted_word]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 334:0-336:1
+    Visibility: public -/
+def client_blocks.deleted_word (word : Std.U128) : Result Bool := do
+  let i ← client_blocks.tag_of word
+  ok (i != 0#u64)
+
+/-- [y_octo_core::client_blocks::next_non_empty]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 342:4-349:1 -/
+@[rust_loop_body]
+def client_blocks.next_non_empty_loop.body
+  (chunks : Slice (alloc.vec.Vec Std.U128)) (limit : Std.Usize) (i : Std.Usize)
+  :
+  Result (ControlFlow Std.Usize (Option Std.Usize))
+  := do
+  if i < limit
+  then
+    let v ← Slice.index_usize chunks i
+    let s := alloc.vec.Vec.deref v
+    let i1 ← client_blocks.eff_len s
+    if i1 > 0#usize
+    then ok (done (some i))
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+  else ok (done none)
+
+/-- [y_octo_core::client_blocks::next_non_empty]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 342:4-349:1 -/
+@[rust_loop]
+def client_blocks.next_non_empty_loop
+  (chunks : Slice (alloc.vec.Vec Std.U128)) (limit : Std.Usize) (i : Std.Usize)
+  :
+  Result (Option Std.Usize)
+  := do
+  loop
+    (fun i1 => client_blocks.next_non_empty_loop.body chunks limit i1)
+    i
+
+/-- [y_octo_core::client_blocks::next_non_empty]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 340:0-349:1 -/
+@[reducible]
+def client_blocks.next_non_empty
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («from» : Std.Usize)
+  (limit : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  client_blocks.next_non_empty_loop chunks limit «from»
+
+/-- [y_octo_core::client_blocks::prev_non_empty]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 355:4-362:1 -/
+@[rust_loop_body]
+def client_blocks.prev_non_empty_loop.body
+  (chunks : Slice (alloc.vec.Vec Std.U128)) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option Std.Usize))
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let v ← Slice.index_usize chunks i1
+    let s := alloc.vec.Vec.deref v
+    let i2 ← client_blocks.eff_len s
+    if i2 > 0#usize
+    then ok (done (some i1))
+    else ok (cont i1)
+  else ok (done none)
+
+/-- [y_octo_core::client_blocks::prev_non_empty]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 355:4-362:1 -/
+@[rust_loop]
+def client_blocks.prev_non_empty_loop
+  (chunks : Slice (alloc.vec.Vec Std.U128)) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  loop
+    (fun i1 => client_blocks.prev_non_empty_loop.body chunks i1)
+    i
+
+/-- [y_octo_core::client_blocks::prev_non_empty]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 353:0-362:1 -/
+@[reducible]
+def client_blocks.prev_non_empty
+  (chunks : Slice (alloc.vec.Vec Std.U128)) (limit : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  client_blocks.prev_non_empty_loop chunks limit
+
+/-- [y_octo_core::client_blocks::sum_prefix_len]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 369:4-378:1 -/
+@[rust_loop_body]
+def client_blocks.sum_prefix_len_loop.body
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («end» : Std.Usize)
+  (total : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if i < «end»
+  then
+    let v ← Slice.index_usize chunks i
+    let s := alloc.vec.Vec.deref v
+    let clen ← client_blocks.eff_len s
+    let i1 ← client_blocks.MAX_BLOCKS - total
+    if i1 <= clen
+    then ok (done client_blocks.MAX_BLOCKS)
+    else
+      let total1 ← total + clen
+      let i2 ← i + 1#usize
+      ok (cont (total1, i2))
+  else ok (done total)
+
+/-- [y_octo_core::client_blocks::sum_prefix_len]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 369:4-378:1 -/
+@[rust_loop]
+def client_blocks.sum_prefix_len_loop
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («end» : Std.Usize)
+  (total : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (total1, i1) => client_blocks.sum_prefix_len_loop.body chunks «end»
+      total1 i1)
+    (total, i)
+
+/-- [y_octo_core::client_blocks::sum_prefix_len]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 366:0-378:1 -/
+@[reducible]
+def client_blocks.sum_prefix_len
+  (chunks : Slice (alloc.vec.Vec Std.U128)) («end» : Std.Usize) :
+  Result Std.Usize
+  := do
+  client_blocks.sum_prefix_len_loop chunks «end» 0#usize 0#usize
+
+/-- [y_octo_core::client_blocks::search_in_chunk]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 384:0-394:1 -/
+def client_blocks.search_in_chunk
+  (words : Slice Std.U128) (base : Std.Usize) (clock : Std.U64) :
+  Result (Option Std.Usize)
+  := do
+  let i ← client_blocks.eff_len words
+  let i1 ← client_blocks.MAX_BLOCKS - base
+  let avail ← client_blocks.at_most i i1
+  if avail = 0#usize
+  then ok none
+  else
+    let i2 ← avail - 1#usize
+    let i3 ← Slice.index_usize words i2
+    let i4 ← client_blocks.clock_of i3
+    if i4 <= clock
+    then let i5 ← base + avail
+         let i6 ← i5 - 1#usize
+         ok (some i6)
+    else
+      let s ←
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeUsizeSlice Std.U128) words
+          { start := 0#usize, «end» := avail }
+      let after ← client_blocks.count_before s clock
+      if after = 0#usize
+      then ok none
+      else let i5 ← base + after
+           let i6 ← i5 - 1#usize
+           ok (some i6)
+
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::new]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 345:4-352:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 438:4-443:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.new
   : Result client_blocks.ClientBlocksCore := do
   ok
     {
-      buf := (alloc.vec.Vec.new Std.U128),
-      head := 0#u32,
-      len := 0#u32,
+      chunks := (alloc.vec.Vec.new (alloc.vec.Vec Std.U128)),
       end_clock := 0#u64
     }
 
 /-- [y_octo_core::client_blocks::{impl core::default::Default for y_octo_core::client_blocks::ClientBlocksCore}::default]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 339:4-341:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 432:4-434:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.Insts.CoreDefaultDefault.default
   : Result client_blocks.ClientBlocksCore := do
   client_blocks.ClientBlocksCore.new
 
 /-- Trait implementation: [y_octo_core::client_blocks::{impl core::default::Default for y_octo_core::client_blocks::ClientBlocksCore}]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 338:0-342:1 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 431:0-435:1 -/
 @[reducible]
 def client_blocks.ClientBlocksCore.Insts.CoreDefaultDefault :
   core.default.Default client_blocks.ClientBlocksCore := {
   default := client_blocks.ClientBlocksCore.Insts.CoreDefaultDefault.default
 }
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::ring]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 360:4-365:5 -/
-def client_blocks.ClientBlocksCore.ring
-  (self : client_blocks.ClientBlocksCore) :
-  Result (Std.Usize × Std.Usize × Std.Usize)
-  := do
-  let i := alloc.vec.Vec.len self.buf
-  let cap ← client_blocks.at_most i client_blocks.MAX_BLOCKS
-  let head ← lift (UScalar.cast .Usize self.head)
-  let i1 ← lift (UScalar.cast .Usize self.len)
-  let len ← client_blocks.at_most i1 cap
-  if head < cap
-  then ok (cap, head, len)
-  else ok (cap, 0#usize, len)
-
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::end_clock]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 369:4-371:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 447:4-449:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.impl.end_clock
   (self : client_blocks.ClientBlocksCore) : Result Std.U64 := do
   ok self.end_clock
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::len]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 376:4-378:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 453:4-462:5
     Visibility: public -/
-def client_blocks.ClientBlocksCore.impl.len
+def client_blocks.ClientBlocksCore.len
   (self : client_blocks.ClientBlocksCore) : Result Std.Usize := do
-  let i ← lift (UScalar.cast .Usize self.len)
-  let i1 := alloc.vec.Vec.len self.buf
-  client_blocks.at_most i i1
+  let n := alloc.vec.Vec.len self.chunks
+  if n = 0#usize
+  then ok 0#usize
+  else
+    if n = 1#usize
+    then
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks 0#usize
+      let s := alloc.vec.Vec.deref v
+      client_blocks.eff_len s
+    else
+      let s := alloc.vec.Vec.deref self.chunks
+      client_blocks.sum_prefix_len s n
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::is_empty]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 467:8-474:5
+    Visibility: public -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.is_empty_loop.body
+  (self : client_blocks.ClientBlocksCore) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := alloc.vec.Vec.len self.chunks
+  if i < i1
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks i
+    let s := alloc.vec.Vec.deref v
+    let i2 ← client_blocks.eff_len s
+    if i2 > 0#usize
+    then ok (done false)
+    else let i3 ← i + 1#usize
+         ok (cont i3)
+  else ok (done true)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::is_empty]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 467:8-474:5
+    Visibility: public -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.is_empty_loop
+  (self : client_blocks.ClientBlocksCore) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun i1 => client_blocks.ClientBlocksCore.is_empty_loop.body self i1)
+    i
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::is_empty]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 381:4-383:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 465:4-474:5
     Visibility: public -/
+@[reducible]
 def client_blocks.ClientBlocksCore.is_empty
   (self : client_blocks.ClientBlocksCore) : Result Bool := do
-  let i ← client_blocks.ClientBlocksCore.impl.len self
-  ok (i = 0#usize)
+  client_blocks.ClientBlocksCore.is_empty_loop self 0#usize
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::slot_at]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 396:4-408:5 -/
-def client_blocks.ClientBlocksCore.slot_at
-  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
-  Result (Option Std.Usize)
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::continues]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 479:4-481:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.continues
+  (self : client_blocks.ClientBlocksCore) (clock : Std.U64) : Result Bool := do
+  let b ← client_blocks.ClientBlocksCore.is_empty self
+  if b
+  then ok true
+  else ok (clock = self.end_clock)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::chunk_count]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 485:4-487:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.chunk_count
+  (self : client_blocks.ClientBlocksCore) : Result Std.Usize := do
+  ok (alloc.vec.Vec.len self.chunks)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::chunk_words]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 492:4-499:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.chunk_words
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) :
+  Result (Slice Std.U128)
   := do
-  if self.head = 0#u32
+  let i := alloc.vec.Vec.len self.chunks
+  if chunk < i
   then
-    let i ← lift (UScalar.cast .Usize self.len)
-    if index >= i
-    then ok none
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks chunk
+    let s := alloc.vec.Vec.deref v
+    let clen ← client_blocks.eff_len s
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128) v
+      { start := 0#usize, «end» := clen }
+  else ok (Array.to_slice (Std.Array.empty Std.U128))
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::cap_chunk]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 682:8-691:5 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.cap_chunk_loop.body
+  (self : client_blocks.ClientBlocksCore) (total : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) (Option (Std.Usize ×
+    Std.Usize)))
+  := do
+  let i := alloc.vec.Vec.len self.chunks
+  if c < i
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks c
+    let s := alloc.vec.Vec.deref v
+    let clen ← client_blocks.eff_len s
+    let i1 ← client_blocks.MAX_BLOCKS - total
+    if i1 <= clen
+    then ok (done (some (c, total)))
     else
-      let i1 := alloc.vec.Vec.len self.buf
-      if index >= i1
-      then ok none
-      else ok (some index)
+      let total1 ← total + clen
+      let c1 ← c + 1#usize
+      ok (cont (total1, c1))
+  else ok (done none)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::cap_chunk]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 682:8-691:5 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.cap_chunk_loop
+  (self : client_blocks.ClientBlocksCore) (total : Std.Usize) (c : Std.Usize) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  loop
+    (fun (total1, c1) => client_blocks.ClientBlocksCore.cap_chunk_loop.body
+      self total1 c1)
+    (total, c)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::cap_chunk]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 679:4-691:5 -/
+@[reducible]
+def client_blocks.ClientBlocksCore.cap_chunk
+  (self : client_blocks.ClientBlocksCore) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  client_blocks.ClientBlocksCore.cap_chunk_loop self 0#usize 0#usize
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::last_word]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 503:4-517:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.last_word
+  (self : client_blocks.ClientBlocksCore) : Result (Option Std.U128) := do
+  let i := alloc.vec.Vec.len self.chunks
+  if i >= client_blocks.MAX_FAST_CHUNKS
+  then
+    let o ← client_blocks.ClientBlocksCore.cap_chunk self
+    match o with
+    | none =>
+      let s := alloc.vec.Vec.deref self.chunks
+      let i1 := alloc.vec.Vec.len self.chunks
+      let o1 ← client_blocks.prev_non_empty s i1
+      match o1 with
+      | none => ok none
+      | some c =>
+        let v ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self.chunks c
+        let s1 := alloc.vec.Vec.deref v
+        let clen ← client_blocks.eff_len s1
+        let i2 ← clen - 1#usize
+        let i3 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
+            v i2
+        ok (some i3)
+    | some p =>
+      let (cap_c, cap_base) := p
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks cap_c
+      let i1 ← client_blocks.MAX_BLOCKS - 1#usize
+      let i2 ← i1 - cap_base
+      let i3 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+          i2
+      ok (some i3)
   else
-    let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-    if index >= len
-    then ok none
-    else let i ← client_blocks.slot_of cap head index
-         ok (some i)
+    let s := alloc.vec.Vec.deref self.chunks
+    let i1 := alloc.vec.Vec.len self.chunks
+    let o ← client_blocks.prev_non_empty s i1
+    match o with
+    | none => ok none
+    | some c =>
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c
+      let s1 := alloc.vec.Vec.deref v
+      let clen ← client_blocks.eff_len s1
+      let i2 ← clen - 1#usize
+      let i3 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+          i2
+      ok (some i3)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::extend_last]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 521:4-533:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.extend_last
+  (self : client_blocks.ClientBlocksCore) (len : Std.U64) :
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  if len = 0#u64
+  then ok (core.result.Result.Err client_blocks.StoreError.ZeroLength, self)
+  else
+    let b ← client_blocks.ClientBlocksCore.is_empty self
+    if b
+    then
+      ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+    else
+      let i ← core.num.U64.MAX - self.end_clock
+      if len > i
+      then
+        ok (core.result.Result.Err client_blocks.StoreError.ClockOverflow,
+          self)
+      else
+        let i1 ← self.end_clock + len
+        ok (core.result.Result.Ok (), { self with end_clock := i1 })
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::valid_pos]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 538:4-550:5 -/
+def client_blocks.ClientBlocksCore.valid_pos
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) (off : Std.Usize)
+  :
+  Result Bool
+  := do
+  let i := alloc.vec.Vec.len self.chunks
+  if chunk >= i
+  then ok false
+  else
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks chunk
+    let s := alloc.vec.Vec.deref v
+    let i1 ← client_blocks.eff_len s
+    if off >= i1
+    then ok false
+    else
+      if chunk < client_blocks.MAX_FAST_CHUNKS
+      then ok true
+      else
+        let s1 := alloc.vec.Vec.deref self.chunks
+        let base ← client_blocks.sum_prefix_len s1 chunk
+        if base < client_blocks.MAX_BLOCKS
+        then let i2 ← client_blocks.MAX_BLOCKS - base
+             ok (off < i2)
+        else ok false
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::locate_index]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 568:8-577:5 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.locate_index_loop.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (n : Std.Usize)
+  (rem : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) (Option (Std.Usize ×
+    Std.Usize)))
+  := do
+  if c < n
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) v c
+    let s := alloc.vec.Vec.deref v1
+    let clen ← client_blocks.eff_len s
+    if rem < clen
+    then ok (done (some (c, rem)))
+    else let rem1 ← rem - clen
+         let c1 ← c + 1#usize
+         ok (cont (rem1, c1))
+  else ok (done none)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::locate_index]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 568:8-577:5 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.locate_index_loop
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (n : Std.Usize)
+  (rem : Std.Usize) (c : Std.Usize) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  loop
+    (fun (rem1, c1) => client_blocks.ClientBlocksCore.locate_index_loop.body v
+      n rem1 c1)
+    (rem, c)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::locate_index]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 554:4-577:5 -/
+def client_blocks.ClientBlocksCore.locate_index
+  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  if index >= client_blocks.MAX_BLOCKS
+  then ok none
+  else
+    let n := alloc.vec.Vec.len self.chunks
+    if n = 1#usize
+    then
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks 0#usize
+      let s := alloc.vec.Vec.deref v
+      let i ← client_blocks.eff_len s
+      if index < i
+      then ok (some (0#usize, index))
+      else ok none
+    else
+      client_blocks.ClientBlocksCore.locate_index_loop self.chunks n index
+        0#usize
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::word_at]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 673:4-678:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 581:4-586:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.word_at
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
   Result (Option Std.U128)
   := do
-  let o ← client_blocks.ClientBlocksCore.slot_at self index
+  let o ← client_blocks.ClientBlocksCore.locate_index self index
   match o with
   | none => ok none
-  | some slot =>
+  | some p =>
+    let (c, off) := p
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks c
     let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+        off
     ok (some i)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::get]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 387:4-392:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 590:4-595:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.get
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
@@ -604,7 +1171,7 @@ def client_blocks.ClientBlocksCore.get
                  ok (some brc)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::clock_at]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 412:4-417:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 599:4-604:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.clock_at
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
@@ -617,7 +1184,7 @@ def client_blocks.ClientBlocksCore.clock_at
                  ok (some i)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::block_at]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 424:4-432:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 611:4-619:5 -/
 def client_blocks.ClientBlocksCore.block_at
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
   Result client_blocks.BlockRefCore
@@ -627,253 +1194,57 @@ def client_blocks.ClientBlocksCore.block_at
   | none => ok { clock := 0#u64, kind := client_blocks.BlockKindCore.Skip }
   | some block => ok block
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::continues]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 437:4-439:5
-    Visibility: public -/
-def client_blocks.ClientBlocksCore.continues
-  (self : client_blocks.ClientBlocksCore) (clock : Std.U64) : Result Bool := do
-  let b ← client_blocks.ClientBlocksCore.is_empty self
-  if b
-  then ok true
-  else ok (clock = self.end_clock)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::follows]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 443:4-445:5 -/
-def client_blocks.ClientBlocksCore.follows
-  (self : client_blocks.ClientBlocksCore) (blocks : Std.Usize)
-  (clock : Std.U64) :
-  Result Bool
-  := do
-  if blocks = 0#usize
-  then ok true
-  else ok (clock = self.end_clock)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::grow]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 465:12-469:13 -/
-@[rust_loop_body]
-def client_blocks.ClientBlocksCore.grow_loop.body
-  (head : Std.Usize) (more : Std.Usize) (v : alloc.vec.Vec Std.U128)
-  («from» : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U128) × Std.Usize) (alloc.vec.Vec
-    Std.U128))
-  := do
-  if «from» > head
-  then
-    let from1 ← «from» - 1#usize
-    let word ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
-        from1
-    let i ← from1 + more
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        v i
-    let v1 := index_mut_back word
-    ok (cont (v1, from1))
-  else ok (done v)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::grow]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 465:12-469:13 -/
-@[rust_loop]
-def client_blocks.ClientBlocksCore.grow_loop
-  (v : alloc.vec.Vec Std.U128) (head : Std.Usize) (more : Std.Usize)
-  («from» : Std.Usize) :
-  Result (alloc.vec.Vec Std.U128)
-  := do
-  loop
-    (fun (v1, from1) => client_blocks.ClientBlocksCore.grow_loop.body head more
-      v1 from1)
-    (v, «from»)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::grow]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 452:4-474:5 -/
-def client_blocks.ClientBlocksCore.grow
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  :
-  Result ((Std.Usize × Std.Usize) × client_blocks.ClientBlocksCore)
-  := do
-  if head = 0#usize
-  then
-    let i ← client_blocks.growth cap 0#usize
-    let slots ← cap + i
-    let v ← alloc.vec.Vec.resize core.clone.CloneU128 self.buf slots 0#u128
-    ok ((slots, 0#usize), { self with buf := v, head := 0#u32 })
-  else
-    let i ← cap - head
-    let more ← client_blocks.growth cap i
-    let slots ← cap + more
-    let v ← alloc.vec.Vec.resize core.clone.CloneU128 self.buf slots 0#u128
-    let v1 ← client_blocks.ClientBlocksCore.grow_loop v head more cap
-    let head1 ← head + more
-    let i1 ← lift (UScalar.cast .U32 head1)
-    ok ((slots, head1), { self with buf := v1, head := i1 })
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::make_room]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 479:4-481:5 -/
-def client_blocks.ClientBlocksCore.make_room
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) :
-  Result ((Std.Usize × Std.Usize) × client_blocks.ClientBlocksCore)
-  := do
-  if len = cap
-  then client_blocks.ClientBlocksCore.grow self cap head
-  else ok ((cap, head), self)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::put_last]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 486:4-499:5 -/
-def client_blocks.ClientBlocksCore.put_last
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (word : Std.U128) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  if len < cap
-  then
-    let slot ← client_blocks.slot_of cap head len
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
-    let v := index_mut_back word
-    ok { self with buf := v }
-  else
-    if head = 0#usize
-    then
-      let v ← alloc.vec.Vec.push self.buf word
-      ok { self with buf := v, head := 0#u32 }
-    else
-      let ((cap1, head1), self1) ←
-        client_blocks.ClientBlocksCore.grow self cap head
-      let slot ← client_blocks.slot_of cap1 head1 len
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          Std.U128) self1.buf slot
-      let v := index_mut_back word
-      ok { self1 with buf := v }
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::append]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 504:4-543:5
-    Visibility: public -/
-def client_blocks.ClientBlocksCore.append
-  (self : client_blocks.ClientBlocksCore) (block : client_blocks.BlockRefCore)
-  (len : Std.U64) :
-  Result ((core.result.Result Unit client_blocks.StoreError) ×
-    client_blocks.ClientBlocksCore)
-  := do
-  if len = 0#u64
-  then ok (core.result.Result.Err client_blocks.StoreError.ZeroLength, self)
-  else
-    if self.head = 0#u32
-    then
-      let slots := alloc.vec.Vec.len self.buf
-      let i ← lift (UScalar.cast .Usize self.len)
-      let blocks ← client_blocks.at_most i slots
-      let b ← client_blocks.ClientBlocksCore.follows self blocks block.clock
-      if b
-      then
-        let i1 ← core.num.U64.MAX - block.clock
-        if len > i1
-        then
-          ok (core.result.Result.Err client_blocks.StoreError.ClockOverflow,
-            self)
-        else
-          if blocks >= client_blocks.MAX_BLOCKS
-          then
-            ok (core.result.Result.Err client_blocks.StoreError.Capacity, self)
-          else
-            let v ←
-              if blocks < slots
-              then
-                do
-                let i2 ← client_blocks.pack block
-                let (_, index_mut_back) ←
-                  alloc.vec.Vec.index_mut
-                    (core.slice.index.SliceIndexUsizeSlice Std.U128) 
-                    self.buf blocks
-                ok (index_mut_back i2)
-              else
-                do
-                let i2 ← client_blocks.pack block
-                alloc.vec.Vec.push self.buf i2
-            let i2 ← blocks + 1#usize
-            let i3 ← lift (UScalar.cast .U32 i2)
-            let i4 ← block.clock + len
-            ok (core.result.Result.Ok (),
-              { self with buf := v, len := i3, end_clock := i4 })
-      else
-        ok (core.result.Result.Err client_blocks.StoreError.ClockMismatch,
-          self)
-    else
-      let (cap, head, blocks) ← client_blocks.ClientBlocksCore.ring self
-      let b ← client_blocks.ClientBlocksCore.follows self blocks block.clock
-      if b
-      then
-        let i ← core.num.U64.MAX - block.clock
-        if len > i
-        then
-          ok (core.result.Result.Err client_blocks.StoreError.ClockOverflow,
-            self)
-        else
-          if blocks >= client_blocks.MAX_BLOCKS
-          then
-            ok (core.result.Result.Err client_blocks.StoreError.Capacity, self)
-          else
-            let i1 ← client_blocks.pack block
-            let self1 ←
-              client_blocks.ClientBlocksCore.put_last self cap head blocks i1
-            let i2 ← blocks + 1#usize
-            let i3 ← lift (UScalar.cast .U32 i2)
-            let i4 ← block.clock + len
-            ok (core.result.Result.Ok (),
-              { self1 with len := i3, end_clock := i4 })
-      else
-        ok (core.result.Result.Err client_blocks.StoreError.ClockMismatch,
-          self)
-
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::word_end_at]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 645:4-669:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 624:4-641:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.word_end_at
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
   Result (Option (Std.U128 × Std.U64))
   := do
-  if self.head = 0#u32
-  then
-    let len ← client_blocks.ClientBlocksCore.impl.len self
-    if index >= len
-    then ok none
+  let o ← client_blocks.ClientBlocksCore.locate_index self index
+  match o with
+  | none => ok none
+  | some pos =>
+    let (c, off) := pos
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks c
+    let word ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+        off
+    let i ← index + 1#usize
+    if i >= client_blocks.MAX_BLOCKS
+    then ok (some (word, self.end_clock))
     else
-      let word ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-          self.buf index
-      let next ← index + 1#usize
-      if next < len
+      let next_off ← off + 1#usize
+      let s := alloc.vec.Vec.deref v
+      let i1 ← client_blocks.eff_len s
+      if next_off < i1
       then
-        let i ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-            self.buf next
-        let i1 ← client_blocks.clock_of i
-        ok (some (word, i1))
-      else ok (some (word, self.end_clock))
-  else
-    let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-    if index >= len
-    then ok none
-    else
-      let i ← client_blocks.slot_of cap head index
-      let word ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-          self.buf i
-      let next ← index + 1#usize
-      if next < len
-      then
-        let i1 ← client_blocks.slot_of cap head next
         let i2 ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-            self.buf i1
+            v next_off
         let i3 ← client_blocks.clock_of i2
         ok (some (word, i3))
-      else ok (some (word, self.end_clock))
+      else
+        let s1 := alloc.vec.Vec.deref self.chunks
+        let i2 ← c + 1#usize
+        let i3 := alloc.vec.Vec.len self.chunks
+        let o1 ← client_blocks.next_non_empty s1 i2 i3
+        match o1 with
+        | none => ok (some (word, self.end_clock))
+        | some nc =>
+          let v1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec Std.U128)) self.chunks nc
+          let i4 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.U128) v1 0#usize
+          let i5 ← client_blocks.clock_of i4
+          ok (some (word, i5))
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::range]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 547:4-552:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 645:4-650:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.range
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
@@ -887,354 +1258,599 @@ def client_blocks.ClientBlocksCore.range
     let i ← client_blocks.clock_of word
     ok (some (i, «end»))
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::words]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 558:4-570:5
-    Visibility: public -/
-def client_blocks.ClientBlocksCore.words
-  (self : client_blocks.ClientBlocksCore) :
-  Result ((Slice Std.U128) × (Slice Std.U128))
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::find_chunk]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 658:8-673:9 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.find_chunk_loop.body
+  (self : client_blocks.ClientBlocksCore) (clock : Std.U64) (lo : Std.Usize)
+  (hi : Std.Usize) (best : Option Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize × (Option Std.Usize)) (Option
+    Std.Usize))
   := do
-  if self.head = 0#u32
+  if lo < hi
   then
-    let len ← client_blocks.ClientBlocksCore.impl.len self
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128)
-        self.buf { start := 0#usize, «end» := len }
-    let s1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128)
-        self.buf { start := 0#usize, «end» := 0#usize }
-    ok (s, s1)
-  else
-    let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-    let tail ← cap - head
-    if len > tail
-    then
-      let s ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := head, «end» := cap }
-      let i ← len - tail
-      let s1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := 0#usize, «end» := i }
-      ok (s, s1)
-    else
-      let i ← head + len
-      let s ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := head, «end» := i }
-      let s1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := 0#usize, «end» := 0#usize }
-      ok (s, s1)
+    let i ← hi - lo
+    let i1 ← i / 2#usize
+    let mid ← lo + i1
+    let s := alloc.vec.Vec.deref self.chunks
+    let o ← client_blocks.next_non_empty s mid hi
+    match o with
+    | none => ok (cont (lo, mid, best))
+    | some p =>
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks p
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+          0#usize
+      let i3 ← client_blocks.clock_of i2
+      if i3 <= clock
+      then let lo1 ← p + 1#usize
+           ok (cont (lo1, hi, o))
+      else ok (cont (lo, mid, best))
+  else ok (done best)
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::first_after]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 576:4-578:5 -/
-def client_blocks.ClientBlocksCore.first_after
-  (self : client_blocks.ClientBlocksCore) (clock : Std.U64) (low : Std.Usize)
-  (high : Std.Usize) :
-  Result Std.Usize
-  := do
-  let s ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128)
-      self.buf { start := low, «end» := high }
-  let i ← client_blocks.count_before s clock
-  low + i
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::span]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 584:4-595:5 -/
-def client_blocks.ClientBlocksCore.span
-  (self : client_blocks.ClientBlocksCore) (clock : Std.U64) (cap : Std.Usize)
-  (head : Std.Usize) (len : Std.Usize) :
-  Result (Std.Usize × Std.Usize × Std.Usize)
-  := do
-  let tail ← cap - head
-  if len > tail
-  then
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf 0#usize
-    let i1 ← client_blocks.clock_of i
-    if i1 <= clock
-    then let i2 ← len - tail
-         ok (0#usize, i2, tail)
-    else ok (head, cap, 0#usize)
-  else let i ← head + len
-       ok (head, i, 0#usize)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::plain_before]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 600:4-605:5 -/
-def client_blocks.ClientBlocksCore.plain_before
-  (self : client_blocks.ClientBlocksCore) (len : Std.Usize) (clock : Std.U64) :
-  Result Std.Usize
-  := do
-  if len > 0#usize
-  then
-    let i ← len - 1#usize
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf i
-    let i2 ← client_blocks.clock_of i1
-    if i2 <= clock
-    then ok len
-    else
-      let s ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := 0#usize, «end» := len }
-      client_blocks.count_before s clock
-  else
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128)
-        self.buf { start := 0#usize, «end» := len }
-    client_blocks.count_before s clock
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::locate]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 625:4-640:5 -/
-def client_blocks.ClientBlocksCore.locate
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (clock : Std.U64) :
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::find_chunk]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 658:8-673:9 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.find_chunk_loop
+  (self : client_blocks.ClientBlocksCore) (clock : Std.U64) (lo : Std.Usize)
+  (hi : Std.Usize) (best : Option Std.Usize) :
   Result (Option Std.Usize)
   := do
-  if len = 0#usize
-  then ok none
+  loop
+    (fun (lo1, hi1, best1) =>
+      client_blocks.ClientBlocksCore.find_chunk_loop.body self clock lo1 hi1
+      best1)
+    (lo, hi, best)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::find_chunk]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 654:4-675:5 -/
+@[reducible]
+def client_blocks.ClientBlocksCore.find_chunk
+  (self : client_blocks.ClientBlocksCore) (clock : Std.U64)
+  (limit_c : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  client_blocks.ClientBlocksCore.find_chunk_loop self clock 0#usize limit_c
+    none
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::find_capped]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 697:4-707:5 -/
+def client_blocks.ClientBlocksCore.find_capped
+  (self : client_blocks.ClientBlocksCore) (cap_c : Std.Usize)
+  (cap_base : Std.Usize) (clock : Std.U64) :
+  Result (Option Std.Usize)
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U128)) self.chunks cap_c
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+      0#usize
+  let i1 ← client_blocks.clock_of i
+  if i1 <= clock
+  then
+    let s := alloc.vec.Vec.deref v
+    client_blocks.search_in_chunk s cap_base clock
   else
-    let last ← len - 1#usize
-    let i ← client_blocks.slot_of cap head last
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf i
-    let i2 ← client_blocks.clock_of i1
-    if i2 <= clock
-    then ok (some last)
-    else
-      let (low, high, before) ←
-        client_blocks.ClientBlocksCore.span self clock cap head len
-      let after ←
-        client_blocks.ClientBlocksCore.first_after self clock low high
-      if after = low
-      then ok none
-      else
-        let i3 ← after - low
-        let i4 ← before + i3
-        let i5 ← i4 - 1#usize
-        ok (some i5)
+    let o ← client_blocks.ClientBlocksCore.find_chunk self clock cap_c
+    match o with
+    | none => ok none
+    | some c =>
+      let s := alloc.vec.Vec.deref self.chunks
+      let base ← client_blocks.sum_prefix_len s c
+      let v1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c
+      let s1 := alloc.vec.Vec.deref v1
+      client_blocks.search_in_chunk s1 base clock
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::find]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 610:4-620:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 712:4-740:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.find
   (self : client_blocks.ClientBlocksCore) (clock : Std.U64) :
   Result (Option Std.Usize)
   := do
+  let n := alloc.vec.Vec.len self.chunks
   if clock >= self.end_clock
   then ok none
   else
-    if self.head = 0#u32
-    then
-      let i ← client_blocks.ClientBlocksCore.impl.len self
-      let after ← client_blocks.ClientBlocksCore.plain_before self i clock
-      if after = 0#usize
-      then ok none
-      else let i1 ← after - 1#usize
-           ok (some i1)
+    if n = 0#usize
+    then ok none
     else
-      let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-      client_blocks.ClientBlocksCore.locate self cap head len clock
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::move_up]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 683:4-696:5 -/
-def client_blocks.ClientBlocksCore.move_up
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (a : Std.Usize) (b : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let tail ← cap - head
-  if b < tail
-  then
-    let i ← head + a
-    let i1 ← head + b
-    let i2 ← i1 + 1#usize
-    let (s, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-        Std.U128) self.buf { start := i, «end» := i2 }
-    let s1 ← client_blocks.slide_up s
-    let v := index_mut_back s1
-    ok { self with buf := v }
-  else
-    if a >= tail
-    then
-      let i ← a - tail
-      let i1 ← b - tail
-      let i2 ← i1 + 1#usize
-      let (s, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := i, «end» := i2 }
-      let s1 ← client_blocks.slide_up s
-      let v := index_mut_back s1
-      ok { self with buf := v }
-    else
-      let i ← b - tail
-      let i1 ← i + 1#usize
-      let (s, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := 0#usize, «end» := i1 }
-      let s1 ← client_blocks.slide_up s
-      let v := index_mut_back s1
-      let i2 ← cap - 1#usize
-      let word ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
-          i2
-      let (_, index_mut_back1) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          Std.U128) v 0#usize
-      let v1 := index_mut_back1 word
-      let i3 ← head + a
-      let (s2, index_mut_back2) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) v1 { start := i3, «end» := cap }
-      let s3 ← client_blocks.slide_up s2
-      let v2 := index_mut_back2 s3
-      ok { self with buf := v2 }
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::move_down]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 701:4-713:5 -/
-def client_blocks.ClientBlocksCore.move_down
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (a : Std.Usize) (b : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let tail ← cap - head
-  if b < tail
-  then
-    let i ← head + a
-    let i1 ← head + b
-    let i2 ← i1 + 1#usize
-    let (s, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-        Std.U128) self.buf { start := i, «end» := i2 }
-    let s1 ← client_blocks.slide_down s
-    let v := index_mut_back s1
-    ok { self with buf := v }
-  else
-    if a >= tail
-    then
-      let i ← a - tail
-      let i1 ← b - tail
-      let i2 ← i1 + 1#usize
-      let (s, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := i, «end» := i2 }
-      let s1 ← client_blocks.slide_down s
-      let v := index_mut_back s1
-      ok { self with buf := v }
-    else
-      let i ← head + a
-      let (s, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) self.buf { start := i, «end» := cap }
-      let s1 ← client_blocks.slide_down s
-      let v := index_mut_back s1
-      let word ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
-          0#usize
-      let i1 ← cap - 1#usize
-      let (_, index_mut_back1) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          Std.U128) v i1
-      let v1 := index_mut_back1 word
-      let i2 ← b - tail
-      let i3 ← i2 + 1#usize
-      let (s2, index_mut_back2) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
-          Std.U128) v1 { start := 0#usize, «end» := i3 }
-      let s3 ← client_blocks.slide_down s2
-      let v2 := index_mut_back2 s3
-      ok { self with buf := v2 }
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::put_moving_up]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 717:4-722:5 -/
-def client_blocks.ClientBlocksCore.put_moving_up
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) («at» : Std.Usize) (word : Std.U128) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let ((cap1, head1), self1) ←
-    client_blocks.ClientBlocksCore.make_room self cap head len
-  let self2 ←
-    client_blocks.ClientBlocksCore.move_up self1 cap1 head1 «at» len
-  let slot ← client_blocks.slot_of cap1 head1 «at»
-  let (_, index_mut_back) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-      self2.buf slot
-  let v := index_mut_back word
-  ok { self2 with buf := v }
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::put_moving_down]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 727:4-734:5 -/
-def client_blocks.ClientBlocksCore.put_moving_down
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) («at» : Std.Usize) (word : Std.U128) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let ((cap1, head1), self1) ←
-    client_blocks.ClientBlocksCore.make_room self cap head len
-  let head2 ← client_blocks.slot_before cap1 head1
-  let i ← lift (UScalar.cast .U32 head2)
-  let self2 ←
-    client_blocks.ClientBlocksCore.move_down { self1 with head := i } cap1
-      head2 0#usize «at»
-  let slot ← client_blocks.slot_of cap1 head2 «at»
-  let (_, index_mut_back) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-      self2.buf slot
-  let v := index_mut_back word
-  ok { self2 with buf := v }
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::put]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 742:4-759:5 -/
-def client_blocks.ClientBlocksCore.put
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) («at» : Std.Usize) (word : Std.U128) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let after ← len - «at»
-  if after > «at»
-  then
-    client_blocks.ClientBlocksCore.put_moving_down self cap head len «at»
-      word
-  else
-    if len < cap
-    then
-      client_blocks.ClientBlocksCore.put_moving_up self cap head len «at»
-        word
-    else
-      if head = 0#usize
+      if n = 1#usize
       then
-        if after = 0#usize
-        then
-          let v ← alloc.vec.Vec.push self.buf word
-          ok { self with buf := v, head := 0#u32 }
-        else
-          let v ← alloc.vec.Vec.insert self.buf «at» word
-          ok { self with buf := v, head := 0#u32 }
+        let v ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self.chunks 0#usize
+        let s := alloc.vec.Vec.deref v
+        client_blocks.search_in_chunk s 0#usize clock
       else
-        client_blocks.ClientBlocksCore.put_moving_up self cap head len «at»
-          word
+        if n >= client_blocks.MAX_FAST_CHUNKS
+        then
+          let o ← client_blocks.ClientBlocksCore.cap_chunk self
+          match o with
+          | none =>
+            let s := alloc.vec.Vec.deref self.chunks
+            let o1 ← client_blocks.prev_non_empty s n
+            match o1 with
+            | none => ok none
+            | some c =>
+              let v ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec Std.U128)) self.chunks c
+              let i ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U128) v 0#usize
+              let i1 ← client_blocks.clock_of i
+              if i1 <= clock
+              then
+                let s1 := alloc.vec.Vec.deref self.chunks
+                let base ← client_blocks.sum_prefix_len s1 c
+                let s2 := alloc.vec.Vec.deref v
+                client_blocks.search_in_chunk s2 base clock
+              else
+                let o2 ←
+                  client_blocks.ClientBlocksCore.find_chunk self clock c
+                match o2 with
+                | none => ok none
+                | some c1 =>
+                  let s1 := alloc.vec.Vec.deref self.chunks
+                  let base ← client_blocks.sum_prefix_len s1 c1
+                  let v1 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      (alloc.vec.Vec Std.U128)) self.chunks c1
+                  let s2 := alloc.vec.Vec.deref v1
+                  client_blocks.search_in_chunk s2 base clock
+          | some p =>
+            let (cap_c, cap_base) := p
+            client_blocks.ClientBlocksCore.find_capped self cap_c cap_base
+              clock
+        else
+          let s := alloc.vec.Vec.deref self.chunks
+          let o ← client_blocks.prev_non_empty s n
+          match o with
+          | none => ok none
+          | some c =>
+            let v ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec Std.U128)) self.chunks c
+            let i ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U128) v 0#usize
+            let i1 ← client_blocks.clock_of i
+            if i1 <= clock
+            then
+              let s1 := alloc.vec.Vec.deref self.chunks
+              let base ← client_blocks.sum_prefix_len s1 c
+              let s2 := alloc.vec.Vec.deref v
+              client_blocks.search_in_chunk s2 base clock
+            else
+              let o1 ← client_blocks.ClientBlocksCore.find_chunk self clock c
+              match o1 with
+              | none => ok none
+              | some c1 =>
+                let s1 := alloc.vec.Vec.deref self.chunks
+                let base ← client_blocks.sum_prefix_len s1 c1
+                let v1 ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    (alloc.vec.Vec Std.U128)) self.chunks c1
+                let s2 := alloc.vec.Vec.deref v1
+                client_blocks.search_in_chunk s2 base clock
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::split_boundary]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 765:4-780:5
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::block_end_at]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 745:4-758:5 -/
+def client_blocks.ClientBlocksCore.block_end_at
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) (off : Std.Usize)
+  :
+  Result Std.U64
+  := do
+  if chunk >= client_blocks.MAX_FAST_CHUNKS
+  then
+    let s := alloc.vec.Vec.deref self.chunks
+    let i ← client_blocks.sum_prefix_len s chunk
+    let i1 ← i + off
+    let i2 ← i1 + 1#usize
+    if i2 >= client_blocks.MAX_BLOCKS
+    then ok self.end_clock
+    else
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks chunk
+      let s1 := alloc.vec.Vec.deref v
+      let clen ← client_blocks.eff_len s1
+      let i3 ← off + 1#usize
+      if i3 < clen
+      then
+        let i4 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
+            v i3
+        client_blocks.clock_of i4
+      else
+        let s2 := alloc.vec.Vec.deref self.chunks
+        let i4 ← chunk + 1#usize
+        let i5 := alloc.vec.Vec.len self.chunks
+        let o ← client_blocks.next_non_empty s2 i4 i5
+        match o with
+        | none => ok self.end_clock
+        | some nc =>
+          let v1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec Std.U128)) self.chunks nc
+          let i6 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.U128) v1 0#usize
+          client_blocks.clock_of i6
+  else
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks chunk
+    let s := alloc.vec.Vec.deref v
+    let clen ← client_blocks.eff_len s
+    let i ← off + 1#usize
+    if i < clen
+    then
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+          i
+      client_blocks.clock_of i1
+    else
+      let s1 := alloc.vec.Vec.deref self.chunks
+      let i1 ← chunk + 1#usize
+      let i2 := alloc.vec.Vec.len self.chunks
+      let o ← client_blocks.next_non_empty s1 i1 i2
+      match o with
+      | none => ok self.end_clock
+      | some nc =>
+        let v1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self.chunks nc
+        let i3 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
+            v1 0#usize
+        client_blocks.clock_of i3
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_word]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 762:4-778:5 -/
+def client_blocks.ClientBlocksCore.push_word
+  (self : client_blocks.ClientBlocksCore) (word : Std.U128) :
+  Result client_blocks.ClientBlocksCore
+  := do
+  let n := alloc.vec.Vec.len self.chunks
+  if n = 0#usize
+  then
+    let chunk ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U128) word
+    let v ← alloc.vec.Vec.push self.chunks chunk
+    ok { self with chunks := v }
+  else
+    let last ← n - 1#usize
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks last
+    let i := alloc.vec.Vec.len v
+    if i < client_blocks.CHUNK_CAP
+    then
+      let (v1, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks last
+      let v2 ← alloc.vec.Vec.push v1 word
+      let v3 := index_mut_back v2
+      ok { self with chunks := v3 }
+    else
+      let chunk := alloc.vec.Vec.with_capacity Std.U128 client_blocks.CHUNK_CAP
+      let chunk1 ← alloc.vec.Vec.push chunk word
+      let v1 ← alloc.vec.Vec.push self.chunks chunk1
+      ok { self with chunks := v1 }
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::insert_at_chunk]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 783:4-804:5 -/
+def client_blocks.ClientBlocksCore.insert_at_chunk
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) (ins : Std.Usize)
+  (word : Std.U128) :
+  Result client_blocks.ClientBlocksCore
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U128)) self.chunks chunk
+  let i := alloc.vec.Vec.len v
+  if i < client_blocks.CHUNK_CAP
+  then
+    let (v1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec Std.U128)) self.chunks chunk
+    let v2 ← client_blocks.insert_word_in_chunk v1 ins word
+    let v3 := index_mut_back v2
+    ok { self with chunks := v3 }
+  else
+    let s := alloc.vec.Vec.deref v
+    let clen ← client_blocks.eff_len s
+    let mid ← clen / 2#usize
+    let right := alloc.vec.Vec.with_capacity Std.U128 client_blocks.CHUNK_CAP
+    let s1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128)
+        v { start := mid, «end» := clen }
+    let right1 ←
+      alloc.vec.Vec.extend_from_slice core.clone.CloneU128 right s1
+    let (v1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec Std.U128)) self.chunks chunk
+    let v2 ← alloc.vec.Vec.resize core.clone.CloneU128 v1 mid 0#u128
+    let (v3, right2) ←
+      if ins <= mid
+      then
+        do
+        let v4 := index_mut_back v2
+        let (v5, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) v4 chunk
+        let v6 ← client_blocks.insert_word_in_chunk v5 ins word
+        let v7 := index_mut_back1 v6
+        ok (v7, right1)
+      else
+        do
+        let i1 ← ins - mid
+        let right3 ← client_blocks.insert_word_in_chunk right1 i1 word
+        let v4 := index_mut_back v2
+        ok (v4, right3)
+    let next_c ← chunk + 1#usize
+    let i1 := alloc.vec.Vec.len v3
+    if next_c < i1
+    then
+      let v4 ← alloc.vec.Vec.insert v3 next_c right2
+      ok { self with chunks := v4 }
+    else let v4 ← alloc.vec.Vec.push v3 right2
+         ok { self with chunks := v4 }
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::trim_to_cap]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 815:16-818:17 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.trim_to_cap_loop.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec Std.U128)) × Std.Usize)
+    (alloc.vec.Vec (alloc.vec.Vec Std.U128)))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let (v1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec Std.U128)) v i
+    let (_, v2) := core.mem.replace v1 (alloc.vec.Vec.new Std.U128)
+    let i2 ← i + 1#usize
+    let v3 := index_mut_back v2
+    ok (cont (v3, i2))
+  else ok (done v)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::trim_to_cap]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 815:16-818:17 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.trim_to_cap_loop
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (i : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U128))
+  := do
+  loop
+    (fun (v1, i1) => client_blocks.ClientBlocksCore.trim_to_cap_loop.body v1
+      i1)
+    (v, i)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::trim_to_cap]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 809:4-822:5 -/
+def client_blocks.ClientBlocksCore.trim_to_cap
+  (self : client_blocks.ClientBlocksCore) :
+  Result client_blocks.ClientBlocksCore
+  := do
+  let o ← client_blocks.ClientBlocksCore.cap_chunk self
+  match o with
+  | none => ok self
+  | some p =>
+    let (cap_c, cap_base) := p
+    let keep ← client_blocks.MAX_BLOCKS - cap_base
+    let (v, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec Std.U128)) self.chunks cap_c
+    let v1 ← alloc.vec.Vec.resize core.clone.CloneU128 v keep 0#u128
+    let i ← cap_c + 1#usize
+    let v2 := index_mut_back v1
+    let v3 ← client_blocks.ClientBlocksCore.trim_to_cap_loop v2 i
+    ok { self with chunks := v3 }
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::compact_empty_chunks]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 948:8-953:9 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.compact_empty_chunks_loop0.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (n : Std.Usize)
+  (kept : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if i < n
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) v i
+    let s := alloc.vec.Vec.deref v1
+    let i1 ← client_blocks.eff_len s
+    let kept1 ← if i1 > 0#usize
+                  then kept + 1#usize
+                  else ok kept
+    let i2 ← i + 1#usize
+    ok (cont (kept1, i2))
+  else ok (done kept)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::compact_empty_chunks]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 948:8-953:9 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.compact_empty_chunks_loop0
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (n : Std.Usize)
+  (kept : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (kept1, i1) =>
+      client_blocks.ClientBlocksCore.compact_empty_chunks_loop0.body v n kept1
+      i1)
+    (kept, i)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::compact_empty_chunks]: loop body 1:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 959:8-965:9 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.compact_empty_chunks_loop1.body
+  (n : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec Std.U128))
+  (out : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec Std.U128)) ×
+    (alloc.vec.Vec (alloc.vec.Vec Std.U128)) × Std.Usize) (alloc.vec.Vec
+    (alloc.vec.Vec Std.U128)))
+  := do
+  if j < n
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) v j
+    let s := alloc.vec.Vec.deref v1
+    let i ← client_blocks.eff_len s
+    let (v2, out1) ←
+      if i > 0#usize
+      then
+        do
+        let (v3, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) v j
+        let (chunk, v4) := core.mem.replace v3 (alloc.vec.Vec.new Std.U128)
+        let out2 ← alloc.vec.Vec.push out chunk
+        let v5 := index_mut_back v4
+        ok (v5, out2)
+      else ok (v, out)
+    let j1 ← j + 1#usize
+    ok (cont (v2, out1, j1))
+  else ok (done out)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::compact_empty_chunks]: loop 1:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 959:8-965:9 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.compact_empty_chunks_loop1
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (n : Std.Usize)
+  (out : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (j : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U128))
+  := do
+  loop
+    (fun (v1, out1, j1) =>
+      client_blocks.ClientBlocksCore.compact_empty_chunks_loop1.body n v1 out1
+      j1)
+    (v, out, j)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::compact_empty_chunks]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 944:4-967:5 -/
+def client_blocks.ClientBlocksCore.compact_empty_chunks
+  (self : client_blocks.ClientBlocksCore) :
+  Result client_blocks.ClientBlocksCore
+  := do
+  let n := alloc.vec.Vec.len self.chunks
+  let kept ←
+    client_blocks.ClientBlocksCore.compact_empty_chunks_loop0 self.chunks n
+      0#usize 0#usize
+  if kept = n
+  then ok self
+  else
+    let out := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U128) kept
+    let out1 ←
+      client_blocks.ClientBlocksCore.compact_empty_chunks_loop1 self.chunks n
+        out 0#usize
+    ok { self with chunks := out1 }
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::append]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 827:4-848:5
     Visibility: public -/
-def client_blocks.ClientBlocksCore.split_boundary
-  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) (clock : Std.U64)
-  (kind : client_blocks.BlockKindCore) :
+def client_blocks.ClientBlocksCore.append
+  (self : client_blocks.ClientBlocksCore) (block : client_blocks.BlockRefCore)
+  (len : Std.U64) :
   Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
-  let o ← client_blocks.ClientBlocksCore.range self index
-  match o with
-  | none =>
-    ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
-  | some range =>
-    let (start, «end») := range
+  if len = 0#u64
+  then ok (core.result.Result.Err client_blocks.StoreError.ZeroLength, self)
+  else
+    let empty ← client_blocks.ClientBlocksCore.is_empty self
+    if empty
+    then
+      let i ← core.num.U64.MAX - block.clock
+      if len > i
+      then
+        ok (core.result.Result.Err client_blocks.StoreError.ClockOverflow,
+          self)
+      else
+        let i1 := alloc.vec.Vec.len self.chunks
+        if i1 >= client_blocks.MAX_FAST_CHUNKS
+        then
+          let i2 ← client_blocks.ClientBlocksCore.len self
+          if i2 >= client_blocks.MAX_BLOCKS
+          then
+            ok (core.result.Result.Err client_blocks.StoreError.Capacity, self)
+          else
+            let self1 ←
+              client_blocks.ClientBlocksCore.compact_empty_chunks self
+            let word ← client_blocks.pack block
+            let self2 ← client_blocks.ClientBlocksCore.push_word self1 word
+            let i3 ← block.clock + len
+            ok (core.result.Result.Ok (), { self2 with end_clock := i3 })
+        else
+          let word ← client_blocks.pack block
+          let self1 ← client_blocks.ClientBlocksCore.push_word self word
+          let i2 ← block.clock + len
+          ok (core.result.Result.Ok (), { self1 with end_clock := i2 })
+    else
+      if block.clock != self.end_clock
+      then
+        ok (core.result.Result.Err client_blocks.StoreError.ClockMismatch,
+          self)
+      else
+        let i ← core.num.U64.MAX - block.clock
+        if len > i
+        then
+          ok (core.result.Result.Err client_blocks.StoreError.ClockOverflow,
+            self)
+        else
+          let i1 := alloc.vec.Vec.len self.chunks
+          if i1 >= client_blocks.MAX_FAST_CHUNKS
+          then
+            let i2 ← client_blocks.ClientBlocksCore.len self
+            if i2 >= client_blocks.MAX_BLOCKS
+            then
+              ok (core.result.Result.Err client_blocks.StoreError.Capacity,
+                self)
+            else
+              let self1 ←
+                client_blocks.ClientBlocksCore.compact_empty_chunks self
+              let word ← client_blocks.pack block
+              let self2 ← client_blocks.ClientBlocksCore.push_word self1 word
+              let i3 ← block.clock + len
+              ok (core.result.Result.Ok (), { self2 with end_clock := i3 })
+          else
+            let word ← client_blocks.pack block
+            let self1 ← client_blocks.ClientBlocksCore.push_word self word
+            let i2 ← block.clock + len
+            ok (core.result.Result.Ok (), { self1 with end_clock := i2 })
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::split_boundary_at]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 854:4-875:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.split_boundary_at
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) (off : Std.Usize)
+  (clock : Std.U64) (kind : client_blocks.BlockKindCore) :
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  let b ← client_blocks.ClientBlocksCore.valid_pos self chunk off
+  if b
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks chunk
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+        off
+    let start ← client_blocks.clock_of i
+    let «end» ← client_blocks.ClientBlocksCore.block_end_at self chunk off
     if clock <= start
     then
       ok (core.result.Result.Err client_blocks.StoreError.InvalidSplit, self)
@@ -1243,327 +1859,462 @@ def client_blocks.ClientBlocksCore.split_boundary
       then
         ok (core.result.Result.Err client_blocks.StoreError.InvalidSplit, self)
       else
-        let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-        if len >= client_blocks.MAX_BLOCKS
+        let i1 := alloc.vec.Vec.len self.chunks
+        if i1 >= client_blocks.MAX_FAST_CHUNKS
         then
-          ok (core.result.Result.Err client_blocks.StoreError.Capacity, self)
+          let i2 ← client_blocks.ClientBlocksCore.len self
+          if i2 >= client_blocks.MAX_BLOCKS
+          then
+            ok (core.result.Result.Err client_blocks.StoreError.Capacity, self)
+          else
+            let i3 := alloc.vec.Vec.len self.chunks
+            if i3 >= client_blocks.MAX_BLOCKS
+            then
+              ok (core.result.Result.Err client_blocks.StoreError.Capacity,
+                self)
+            else
+              let word ← client_blocks.pack { clock, kind }
+              let i4 ← off + 1#usize
+              let self1 ←
+                client_blocks.ClientBlocksCore.insert_at_chunk self chunk i4
+                  word
+              ok (core.result.Result.Ok (), self1)
         else
-          let i ← index + 1#usize
-          let i1 ← client_blocks.pack { clock, kind }
+          let word ← client_blocks.pack { clock, kind }
+          let i2 ← off + 1#usize
           let self1 ←
-            client_blocks.ClientBlocksCore.put self cap head len i i1
-          let i2 ← len + 1#usize
-          let i3 ← lift (UScalar.cast .U32 i2)
-          ok (core.result.Result.Ok (), { self1 with len := i3 })
+            client_blocks.ClientBlocksCore.insert_at_chunk self chunk i2 word
+          ok (core.result.Result.Ok (), self1)
+  else ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::same_kind_run]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 788:8-795:5 -/
-@[rust_loop_body]
-def client_blocks.ClientBlocksCore.same_kind_run_loop.body
-  (v : alloc.vec.Vec Std.U128) (cap : Std.Usize) (head : Std.Usize)
-  (last : Std.Usize) (tag : Std.U64) (i : Std.Usize) :
-  Result (ControlFlow Std.Usize Bool)
-  := do
-  if i < last
-  then
-    let i1 ← i + 1#usize
-    let i2 ← client_blocks.slot_of cap head i1
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v i2
-    let i4 ← client_blocks.tag_of i3
-    if i4 != tag
-    then ok (done false)
-    else ok (cont i1)
-  else ok (done true)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::same_kind_run]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 788:8-795:5 -/
-@[rust_loop]
-def client_blocks.ClientBlocksCore.same_kind_run_loop
-  (v : alloc.vec.Vec Std.U128) (cap : Std.Usize) (head : Std.Usize)
-  (last : Std.Usize) (tag : Std.U64) (i : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun i1 => client_blocks.ClientBlocksCore.same_kind_run_loop.body v cap
-      head last tag i1)
-    i
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::same_kind_run]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 784:4-795:5 -/
-def client_blocks.ClientBlocksCore.same_kind_run
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (first : Std.Usize) (last : Std.Usize) :
-  Result Bool
-  := do
-  let i ← client_blocks.slot_of cap head first
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-      self.buf i
-  let tag ← client_blocks.tag_of i1
-  client_blocks.ClientBlocksCore.same_kind_run_loop self.buf cap head last tag
-    first
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::pull_down]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 801:8-806:9 -/
-@[rust_loop_body]
-def client_blocks.ClientBlocksCore.pull_down_loop.body
-  (cap : Std.Usize) (head : Std.Usize) (len : Std.Usize) (gap : Std.Usize)
-  (self : client_blocks.ClientBlocksCore) (i : Std.Usize) :
-  Result (ControlFlow (client_blocks.ClientBlocksCore × Std.Usize)
-    client_blocks.ClientBlocksCore)
-  := do
-  if i < len
-  then
-    let i1 ← client_blocks.slot_of cap head i
-    let word ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf i1
-    let i2 ← i - gap
-    let slot ← client_blocks.slot_of cap head i2
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
-    let i3 ← i + 1#usize
-    let v := index_mut_back word
-    ok (cont ({ self with buf := v }, i3))
-  else ok (done self)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::pull_down]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 801:8-806:9 -/
-@[rust_loop]
-def client_blocks.ClientBlocksCore.pull_down_loop
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (gap : Std.Usize) (i : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  loop
-    (fun (self1, i1) => client_blocks.ClientBlocksCore.pull_down_loop.body cap
-      head len gap self1 i1)
-    (self, i)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::pull_down]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 799:4-807:5 -/
-@[reducible]
-def client_blocks.ClientBlocksCore.pull_down
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  («from» : Std.Usize) (len : Std.Usize) (gap : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  client_blocks.ClientBlocksCore.pull_down_loop self cap head len gap «from»
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_up]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 813:8-818:9 -/
-@[rust_loop_body]
-def client_blocks.ClientBlocksCore.push_up_loop.body
-  (cap : Std.Usize) (head : Std.Usize) (gap : Std.Usize)
-  (self : client_blocks.ClientBlocksCore) (i : Std.Usize) :
-  Result (ControlFlow (client_blocks.ClientBlocksCore × Std.Usize)
-    client_blocks.ClientBlocksCore)
-  := do
-  if i > 0#usize
-  then
-    let i1 ← i - 1#usize
-    let i2 ← client_blocks.slot_of cap head i1
-    let word ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf i2
-    let i3 ← i1 + gap
-    let slot ← client_blocks.slot_of cap head i3
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
-    let v := index_mut_back word
-    ok (cont ({ self with buf := v }, i1))
-  else ok (done self)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_up]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 813:8-818:9 -/
-@[rust_loop]
-def client_blocks.ClientBlocksCore.push_up_loop
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (gap : Std.Usize) (i : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  loop
-    (fun (self1, i1) => client_blocks.ClientBlocksCore.push_up_loop.body cap
-      head gap self1 i1)
-    (self, i)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_up]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 811:4-819:5 -/
-@[reducible]
-def client_blocks.ClientBlocksCore.push_up
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (count : Std.Usize) (gap : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  client_blocks.ClientBlocksCore.push_up_loop self cap head gap count
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_up_few]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 826:8-829:9 -/
-@[rust_loop_body]
-def client_blocks.ClientBlocksCore.push_up_few_loop.body
-  (cap : Std.Usize) (head : Std.Usize) (count : Std.Usize) (gap : Std.Usize)
-  (self : client_blocks.ClientBlocksCore) (pass : Std.Usize) :
-  Result (ControlFlow (client_blocks.ClientBlocksCore × Std.Usize)
-    client_blocks.ClientBlocksCore)
-  := do
-  if pass < gap
-  then
-    let i ← count + pass
-    let self1 ← client_blocks.ClientBlocksCore.move_up self cap head pass i
-    let pass1 ← pass + 1#usize
-    ok (cont (self1, pass1))
-  else ok (done self)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_up_few]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 826:8-829:9 -/
-@[rust_loop]
-def client_blocks.ClientBlocksCore.push_up_few_loop
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (count : Std.Usize) (gap : Std.Usize) (pass : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  loop
-    (fun (self1, pass1) => client_blocks.ClientBlocksCore.push_up_few_loop.body
-      cap head count gap self1 pass1)
-    (self, pass)
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::push_up_few]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 824:4-830:5 -/
-@[reducible]
-def client_blocks.ClientBlocksCore.push_up_few
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (count : Std.Usize) (gap : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  client_blocks.ClientBlocksCore.push_up_few_loop self cap head count gap
-    0#usize
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::close_from_end]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 834:4-842:5 -/
-def client_blocks.ClientBlocksCore.close_from_end
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) («from» : Std.Usize) (gap : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  if «from» = len
-  then ok self
-  else
-    if gap = 1#usize
-    then
-      let i ← «from» - 1#usize
-      let i1 ← len - 1#usize
-      client_blocks.ClientBlocksCore.move_down self cap head i i1
-    else
-      client_blocks.ClientBlocksCore.pull_down self cap head «from» len gap
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::close_from_start]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 847:4-855:5 -/
-def client_blocks.ClientBlocksCore.close_from_start
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (count : Std.Usize) (gap : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let self1 ←
-    if gap <= client_blocks.FEW_PASSES
-    then client_blocks.ClientBlocksCore.push_up_few self cap head count gap
-    else client_blocks.ClientBlocksCore.push_up self cap head count gap
-  let head1 ← client_blocks.slot_of cap head gap
-  let i ← lift (UScalar.cast .U32 head1)
-  ok { self1 with head := i }
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::close]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 860:4-867:5 -/
-def client_blocks.ClientBlocksCore.close
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (first : Std.Usize) (last : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
-  := do
-  let i ← len - 1#usize
-  let after ← i - last
-  if after <= first
-  then
-    let i1 ← last + 1#usize
-    let i2 ← last - first
-    client_blocks.ClientBlocksCore.close_from_end self cap head len i1 i2
-  else
-    let i1 ← first + 1#usize
-    let i2 ← last - first
-    client_blocks.ClientBlocksCore.close_from_start self cap head i1 i2
-
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_run]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 912:4-925:5 -/
-def client_blocks.ClientBlocksCore.merge_run
-  (self : client_blocks.ClientBlocksCore) (first : Std.Usize)
-  (last : Std.Usize) :
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::split_boundary]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 881:4-887:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.split_boundary
+  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) (clock : Std.U64)
+  (kind : client_blocks.BlockKindCore) :
   Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
-  let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-  if last >= len
-  then ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
-  else
-    let b ←
-      client_blocks.ClientBlocksCore.same_kind_run self cap head first last
-    if b
-    then
-      if first < last
-      then
-        let self1 ←
-          client_blocks.ClientBlocksCore.close self cap head len first last
-        let i ← last - first
-        let i1 ← len - i
-        let i2 ← lift (UScalar.cast .U32 i1)
-        ok (core.result.Result.Ok (), { self1 with len := i2 })
-      else ok (core.result.Result.Ok (), self)
-    else
-      ok (core.result.Result.Err client_blocks.StoreError.NotMergeable, self)
+  let o ← client_blocks.ClientBlocksCore.locate_index self index
+  match o with
+  | none =>
+    ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+  | some pos =>
+    let (c, off) := pos
+    client_blocks.ClientBlocksCore.split_boundary_at self c off clock kind
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_last_two]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 902:4-908:5 -/
-def client_blocks.ClientBlocksCore.merge_last_two
-  (self : client_blocks.ClientBlocksCore) (first : Std.Usize)
-  (last : Std.Usize) :
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::shift_boundary_inner]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 892:4-908:5 -/
+def client_blocks.ClientBlocksCore.shift_boundary_inner
+  (self : client_blocks.ClientBlocksCore) (c1 : Std.Usize) (o1 : Std.Usize)
+  (c2 : Std.Usize) (o2 : Std.Usize) (clock : Std.U64) :
   Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U128)) self.chunks c1
   let i ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-      self.buf first
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-      self.buf last
-  let b ← client_blocks.same_kind_words i i1
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v o1
+  let start1 ← client_blocks.clock_of i
+  let end2 ← client_blocks.ClientBlocksCore.block_end_at self c2 o2
+  if clock <= start1
+  then ok (core.result.Result.Err client_blocks.StoreError.InvalidSplit, self)
+  else
+    if clock >= end2
+    then
+      ok (core.result.Result.Err client_blocks.StoreError.InvalidSplit, self)
+    else
+      let v1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c2
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v1
+          o2
+      let brc ← client_blocks.unpack i1
+      let i2 ← client_blocks.pack { brc with clock }
+      let (v2, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c2
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          Std.U128) v2 o2
+      let v3 := index_mut_back1 i2
+      let v4 := index_mut_back v3
+      ok (core.result.Result.Ok (), { self with chunks := v4 })
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::shift_boundary_at]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 915:4-940:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.shift_boundary_at
+  (self : client_blocks.ClientBlocksCore) (c1 : Std.Usize) (o1 : Std.Usize)
+  (c2 : Std.Usize) (o2 : Std.Usize) (clock : Std.U64) :
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  let b ← client_blocks.ClientBlocksCore.valid_pos self c1 o1
   if b
   then
-    let i2 ← lift (UScalar.cast .U32 last)
-    ok (core.result.Result.Ok (), { self with len := i2 })
+    let b1 ← client_blocks.ClientBlocksCore.valid_pos self c2 o2
+    if b1
+    then
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c1
+      let s := alloc.vec.Vec.deref v
+      let l1 ← client_blocks.eff_len s
+      if c1 = c2
+      then
+        let i ← o1 + 1#usize
+        if o2 != i
+        then
+          ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+            self)
+        else
+          client_blocks.ClientBlocksCore.shift_boundary_inner self c1 o1 c2 o2
+            clock
+      else
+        if c2 <= c1
+        then
+          ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+            self)
+        else
+          let i ← o1 + 1#usize
+          if i != l1
+          then
+            ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+              self)
+          else
+            if o2 != 0#usize
+            then
+              ok (core.result.Result.Err
+                client_blocks.StoreError.MissingStruct, self)
+            else
+              let s1 := alloc.vec.Vec.deref self.chunks
+              let i1 ← c1 + 1#usize
+              let o ← client_blocks.next_non_empty s1 i1 c2
+              let b2 := core.option.Option.is_some o
+              if b2
+              then
+                ok (core.result.Result.Err
+                  client_blocks.StoreError.MissingStruct, self)
+              else
+                client_blocks.ClientBlocksCore.shift_boundary_inner self c1 o1
+                  c2 o2 clock
+    else
+      ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+  else ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_same_chunk]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 971:4-991:5 -/
+def client_blocks.ClientBlocksCore.merge_same_chunk
+  (self : client_blocks.ClientBlocksCore) (c : Std.Usize) (o1 : Std.Usize)
+  (o2 : Std.Usize) :
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U128)) self.chunks c
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v o1
+  let tag ← client_blocks.tag_of i
+  let i1 ← o1 + 1#usize
+  let i2 ← o2 + 1#usize
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128) v
+      { start := i1, «end» := i2 }
+  let b ← client_blocks.same_kind_slice s tag
+  if b
+  then
+    let i3 := alloc.vec.Vec.len self.chunks
+    let self1 ←
+      if i3 >= client_blocks.MAX_FAST_CHUNKS
+      then client_blocks.ClientBlocksCore.trim_to_cap self
+      else ok self
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self1.chunks c
+    let s1 := alloc.vec.Vec.deref v1
+    let clen ← client_blocks.eff_len s1
+    let gap ← o2 - o1
+    if i2 = clen
+    then
+      let (v2, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self1.chunks c
+      let v3 ← alloc.vec.Vec.resize core.clone.CloneU128 v2 i1 0#u128
+      let v4 := index_mut_back v3
+      ok (core.result.Result.Ok (), { self1 with chunks := v4 })
+    else
+      if gap = 1#usize
+      then
+        let (v2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self1.chunks c
+        let (s2, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
+            Std.U128) v2 { start := i1, «end» := clen }
+        let s3 ← client_blocks.slide_down s2
+        let v3 := index_mut_back1 s3
+        let v4 := index_mut_back v3
+        let (v5, index_mut_back2) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) v4 c
+        let i4 ← clen - 1#usize
+        let v6 ← alloc.vec.Vec.resize core.clone.CloneU128 v5 i4 0#u128
+        let v7 := index_mut_back2 v6
+        ok (core.result.Result.Ok (), { self1 with chunks := v7 })
+      else
+        let (v2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self1.chunks c
+        let (s2, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
+            Std.U128) v2 { start := 0#usize, «end» := clen }
+        let s3 ← client_blocks.shift_down_by s2 i2 gap
+        let v3 := index_mut_back1 s3
+        let v4 := index_mut_back v3
+        let (v5, index_mut_back2) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) v4 c
+        let i4 ← clen - gap
+        let v6 ← alloc.vec.Vec.resize core.clone.CloneU128 v5 i4 0#u128
+        let v7 := index_mut_back2 v6
+        ok (core.result.Result.Ok (), { self1 with chunks := v7 })
   else ok (core.result.Result.Err client_blocks.StoreError.NotMergeable, self)
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::last_two]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 888:4-897:5 -/
-def client_blocks.ClientBlocksCore.last_two
-  (self : client_blocks.ClientBlocksCore) (first : Std.Usize)
-  (last : Std.Usize) :
-  Result Bool
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_cross_chunks]: loop body 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1011:8-1014:9 -/
+@[rust_loop_body]
+def client_blocks.ClientBlocksCore.merge_cross_chunks_loop.body
+  (c2 : Std.Usize) (v : alloc.vec.Vec (alloc.vec.Vec Std.U128))
+  (mid : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec Std.U128)) × Std.Usize)
+    (alloc.vec.Vec (alloc.vec.Vec Std.U128)))
   := do
-  if self.head != 0#u32
-  then ok false
-  else
-    let len ← client_blocks.ClientBlocksCore.impl.len self
-    if last >= len
-    then ok false
+  if mid < c2
+  then
+    let (v1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec Std.U128)) v mid
+    let (_, v2) := core.mem.replace v1 (alloc.vec.Vec.new Std.U128)
+    let mid1 ← mid + 1#usize
+    let v3 := index_mut_back v2
+    ok (cont (v3, mid1))
+  else ok (done v)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_cross_chunks]: loop 0:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1011:8-1014:9 -/
+@[rust_loop]
+def client_blocks.ClientBlocksCore.merge_cross_chunks_loop
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U128)) (c2 : Std.Usize)
+  (mid : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U128))
+  := do
+  loop
+    (fun (v1, mid1) =>
+      client_blocks.ClientBlocksCore.merge_cross_chunks_loop.body c2 v1 mid1)
+    (v, mid)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_cross_chunks]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 994:4-1025:5 -/
+def client_blocks.ClientBlocksCore.merge_cross_chunks
+  (self : client_blocks.ClientBlocksCore) (c1 : Std.Usize) (o1 : Std.Usize)
+  (c2 : Std.Usize) (o2 : Std.Usize) :
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U128)) self.chunks c1
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v o1
+  let tag ← client_blocks.tag_of i
+  let s := alloc.vec.Vec.deref v
+  let c1len ← client_blocks.eff_len s
+  let i1 ← o1 + 1#usize
+  let s1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U128) v
+      { start := i1, «end» := c1len }
+  let b ← client_blocks.same_kind_slice s1 tag
+  if b
+  then
+    let s2 := alloc.vec.Vec.deref self.chunks
+    let i2 ← c1 + 1#usize
+    let b1 ← client_blocks.same_kind_chunks s2 i2 c2 tag
+    if b1
+    then
+      let v1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c2
+      let i3 ← o2 + 1#usize
+      let s3 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
+          Std.U128) v1 { start := 0#usize, «end» := i3 }
+      let b2 ← client_blocks.same_kind_slice s3 tag
+      if b2
+      then
+        let i4 := alloc.vec.Vec.len self.chunks
+        let self1 ←
+          if i4 >= client_blocks.MAX_FAST_CHUNKS
+          then client_blocks.ClientBlocksCore.trim_to_cap self
+          else ok self
+        let (v2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self1.chunks c1
+        let v3 ← alloc.vec.Vec.resize core.clone.CloneU128 v2 i1 0#u128
+        let v4 := index_mut_back v3
+        let v5 ←
+          client_blocks.ClientBlocksCore.merge_cross_chunks_loop v4 c2 i2
+        let v6 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) v5 c2
+        let s4 := alloc.vec.Vec.deref v6
+        let c2len ← client_blocks.eff_len s4
+        let drop_n ← o2 + 1#usize
+        let v7 ←
+          if drop_n = c2len
+          then
+            do
+            let (v8, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec Std.U128)) v5 c2
+            let (_, v9) := core.mem.replace v8 (alloc.vec.Vec.new Std.U128)
+            ok (index_mut_back1 v9)
+          else
+            do
+            let (v8, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec Std.U128)) v5 c2
+            let (s5, index_mut_back2) ←
+              alloc.vec.Vec.index_mut
+                (core.slice.index.SliceIndexRangeUsizeSlice Std.U128) v8
+                { start := 0#usize, «end» := c2len }
+            let s6 ← client_blocks.shift_down_by s5 drop_n drop_n
+            let v9 := index_mut_back2 s6
+            let v10 := index_mut_back1 v9
+            let (v11, index_mut_back3) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (alloc.vec.Vec Std.U128)) v10 c2
+            let i5 ← c2len - drop_n
+            let v12 ← alloc.vec.Vec.resize core.clone.CloneU128 v11 i5 0#u128
+            ok (index_mut_back3 v12)
+        let self2 ←
+          client_blocks.ClientBlocksCore.compact_empty_chunks
+            { self1 with chunks := v7 }
+        ok (core.result.Result.Ok (), self2)
+      else
+        ok (core.result.Result.Err client_blocks.StoreError.NotMergeable, self)
     else
-      let i ← last - first
-      if i != 1#usize
-      then ok false
-      else let i1 ← len - last
-           ok (i1 = 1#usize)
+      ok (core.result.Result.Err client_blocks.StoreError.NotMergeable, self)
+  else ok (core.result.Result.Err client_blocks.StoreError.NotMergeable, self)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_range_at]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1031:4-1049:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.merge_range_at
+  (self : client_blocks.ClientBlocksCore) (c1 : Std.Usize) (o1 : Std.Usize)
+  (c2 : Std.Usize) (o2 : Std.Usize) :
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  if c1 > c2
+  then ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+  else
+    if c1 = c2
+    then
+      if o1 > o2
+      then
+        ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+          self)
+      else
+        let i := alloc.vec.Vec.len self.chunks
+        if c1 >= i
+        then
+          ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+            self)
+        else
+          let v ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec Std.U128)) self.chunks c1
+          let s := alloc.vec.Vec.deref v
+          let i1 ← client_blocks.eff_len s
+          if o1 >= i1
+          then
+            ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+              self)
+          else
+            let b ← client_blocks.ClientBlocksCore.valid_pos self c2 o2
+            if b
+            then
+              if c1 = c2
+              then
+                if o1 = o2
+                then ok (core.result.Result.Ok (), self)
+                else
+                  if c1 = c2
+                  then
+                    client_blocks.ClientBlocksCore.merge_same_chunk self c1 o1
+                      o2
+                  else
+                    client_blocks.ClientBlocksCore.merge_cross_chunks self c1
+                      o1 c2 o2
+              else
+                if c1 = c2
+                then
+                  client_blocks.ClientBlocksCore.merge_same_chunk self c1 o1 o2
+                else
+                  client_blocks.ClientBlocksCore.merge_cross_chunks self c1 o1
+                    c2 o2
+            else
+              ok (core.result.Result.Err
+                client_blocks.StoreError.MissingStruct, self)
+    else
+      let i := alloc.vec.Vec.len self.chunks
+      if c1 >= i
+      then
+        ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+          self)
+      else
+        let v ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            (alloc.vec.Vec Std.U128)) self.chunks c1
+        let s := alloc.vec.Vec.deref v
+        let i1 ← client_blocks.eff_len s
+        if o1 >= i1
+        then
+          ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+            self)
+        else
+          let b ← client_blocks.ClientBlocksCore.valid_pos self c2 o2
+          if b
+          then
+            if c1 = c2
+            then
+              if o1 = o2
+              then ok (core.result.Result.Ok (), self)
+              else
+                if c1 = c2
+                then
+                  client_blocks.ClientBlocksCore.merge_same_chunk self c1 o1 o2
+                else
+                  client_blocks.ClientBlocksCore.merge_cross_chunks self c1 o1
+                    c2 o2
+            else
+              if c1 = c2
+              then
+                client_blocks.ClientBlocksCore.merge_same_chunk self c1 o1 o2
+              else
+                client_blocks.ClientBlocksCore.merge_cross_chunks self c1 o1 c2
+                  o2
+          else
+            ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+              self)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_range]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 874:4-883:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1055:4-1068:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.merge_range
   (self : client_blocks.ClientBlocksCore) (first : Std.Usize)
@@ -1574,195 +2325,235 @@ def client_blocks.ClientBlocksCore.merge_range
   if first > last
   then ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
   else
-    let b ← client_blocks.ClientBlocksCore.last_two self first last
-    if b
-    then client_blocks.ClientBlocksCore.merge_last_two self first last
-    else client_blocks.ClientBlocksCore.merge_run self first last
+    let o ← client_blocks.ClientBlocksCore.locate_index self first
+    match o with
+    | none =>
+      ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+    | some pos =>
+      let (c1, o1) := pos
+      let o2 ← client_blocks.ClientBlocksCore.locate_index self last
+      match o2 with
+      | none =>
+        ok (core.result.Result.Err client_blocks.StoreError.MissingStruct,
+          self)
+      | some pos1 =>
+        let (c2, o21) := pos1
+        client_blocks.ClientBlocksCore.merge_range_at self c1 o1 c2 o21
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::merge_adjacent]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 929:4-934:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1072:4-1077:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.merge_adjacent
-  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
+  (self : client_blocks.ClientBlocksCore) (left_index : Std.Usize) :
   Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
-  let i ← client_blocks.ClientBlocksCore.impl.len self
-  if index >= i
+  if left_index = core.num.Usize.MAX
   then ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
   else
-    let i1 ← index + 1#usize
-    client_blocks.ClientBlocksCore.merge_range self index i1
+    let i ← left_index + 1#usize
+    client_blocks.ClientBlocksCore.merge_range self left_index i
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::slots_moved]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 939:8-950:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1083:8-1092:5 -/
 @[rust_loop_body]
 def client_blocks.ClientBlocksCore.slots_moved_loop.body
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (moved : Slice Std.U32) (i : Std.Usize) :
-  Result (ControlFlow Std.Usize Bool)
+  (self : client_blocks.ClientBlocksCore) (moved : Slice Std.U32)
+  (rem : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Bool)
   := do
-  if i < len
+  let i := alloc.vec.Vec.len self.chunks
+  if c < i
   then
-    let i1 ← client_blocks.slot_of cap head i
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf i1
-    let bkc ← client_blocks.kind_of i2
-    let o ← client_blocks.BlockKindCore.item bkc
-    match o with
-    | none => let i3 ← i + 1#usize
-              ok (cont i3)
-    | some slot =>
-      let o1 ← client_blocks.moved_slot moved slot
-      match o1 with
-      | none => ok (done false)
-      | some _ => let i3 ← i + 1#usize
-                  ok (cont i3)
+    if rem > 0#usize
+    then
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c
+      let s := alloc.vec.Vec.deref v
+      let i1 ← client_blocks.eff_len s
+      let take ← client_blocks.at_most i1 rem
+      let s1 := alloc.vec.Vec.deref v
+      let b ← client_blocks.chunk_slots_moved s1 take moved
+      if b
+      then let rem1 ← rem - take
+           let c1 ← c + 1#usize
+           ok (cont (rem1, c1))
+      else ok (done false)
+    else ok (done true)
   else ok (done true)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::slots_moved]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 939:8-950:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1083:8-1092:5 -/
 @[rust_loop]
 def client_blocks.ClientBlocksCore.slots_moved_loop
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (moved : Slice Std.U32) (i : Std.Usize) :
+  (self : client_blocks.ClientBlocksCore) (moved : Slice Std.U32)
+  (rem : Std.Usize) (c : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun i1 => client_blocks.ClientBlocksCore.slots_moved_loop.body self cap
-      head len moved i1)
-    i
+    (fun (rem1, c1) => client_blocks.ClientBlocksCore.slots_moved_loop.body
+      self moved rem1 c1)
+    (rem, c)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::slots_moved]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 937:4-950:5 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1080:4-1092:5 -/
 @[reducible]
 def client_blocks.ClientBlocksCore.slots_moved
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (moved : Slice Std.U32) :
+  (self : client_blocks.ClientBlocksCore) (moved : Slice Std.U32) :
   Result Bool
   := do
-  client_blocks.ClientBlocksCore.slots_moved_loop self cap head len moved
-    0#usize
+  client_blocks.ClientBlocksCore.slots_moved_loop self moved
+    client_blocks.MAX_BLOCKS 0#usize
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::rename_slots]: loop body 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 955:8-963:9 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1098:8-1103:9 -/
 @[rust_loop_body]
 def client_blocks.ClientBlocksCore.rename_slots_loop.body
-  (cap : Std.Usize) (head : Std.Usize) (len : Std.Usize)
   (moved : Slice Std.U32) (self : client_blocks.ClientBlocksCore)
-  (i : Std.Usize) :
-  Result (ControlFlow (client_blocks.ClientBlocksCore × Std.Usize)
-    client_blocks.ClientBlocksCore)
+  (rem : Std.Usize) (c : Std.Usize) :
+  Result (ControlFlow (client_blocks.ClientBlocksCore × Std.Usize ×
+    Std.Usize) ((alloc.vec.Vec (alloc.vec.Vec Std.U128)) × Std.U64))
   := do
-  if i < len
+  let i := alloc.vec.Vec.len self.chunks
+  if c < i
   then
-    let slot ← client_blocks.slot_of cap head i
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
-    let block ← client_blocks.unpack i1
-    let bkc ← client_blocks.moved_kind moved block.kind
-    let i2 ← client_blocks.pack { block with kind := bkc }
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
-    let i3 ← i + 1#usize
-    let v := index_mut_back i2
-    ok (cont ({ self with buf := v }, i3))
-  else ok (done self)
+    if rem > 0#usize
+    then
+      let v ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c
+      let s := alloc.vec.Vec.deref v
+      let i1 ← client_blocks.eff_len s
+      let take ← client_blocks.at_most i1 rem
+      let (v1, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U128)) self.chunks c
+      let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut v1)
+      let s2 ← client_blocks.rename_chunk_slots s1 take moved
+      let rem1 ← rem - take
+      let c1 ← c + 1#usize
+      let v2 := deref_mut_back s2
+      let v3 := index_mut_back v2
+      ok (cont ({ self with chunks := v3 }, rem1, c1))
+    else ok (done (self.chunks, self.end_clock))
+  else ok (done (self.chunks, self.end_clock))
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::rename_slots]: loop 0:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 955:8-963:9 -/
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1098:8-1103:9 -/
 @[rust_loop]
 def client_blocks.ClientBlocksCore.rename_slots_loop
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (moved : Slice Std.U32) (i : Std.Usize) :
-  Result client_blocks.ClientBlocksCore
+  (self : client_blocks.ClientBlocksCore) (moved : Slice Std.U32)
+  (rem : Std.Usize) (c : Std.Usize) :
+  Result ((alloc.vec.Vec (alloc.vec.Vec Std.U128)) × Std.U64)
   := do
   loop
-    (fun (self1, i1) => client_blocks.ClientBlocksCore.rename_slots_loop.body
-      cap head len moved self1 i1)
-    (self, i)
+    (fun (self1, rem1, c1) =>
+      client_blocks.ClientBlocksCore.rename_slots_loop.body moved self1 rem1
+      c1)
+    (self, rem, c)
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::rename_slots]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 953:4-964:5 -/
-@[reducible]
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1095:4-1104:5 -/
 def client_blocks.ClientBlocksCore.rename_slots
-  (self : client_blocks.ClientBlocksCore) (cap : Std.Usize) (head : Std.Usize)
-  (len : Std.Usize) (moved : Slice Std.U32) :
+  (self : client_blocks.ClientBlocksCore) (moved : Slice Std.U32) :
   Result client_blocks.ClientBlocksCore
   := do
-  client_blocks.ClientBlocksCore.rename_slots_loop self cap head len moved
-    0#usize
+  let (v, i) ←
+    client_blocks.ClientBlocksCore.rename_slots_loop self moved
+      client_blocks.MAX_BLOCKS 0#usize
+  ok { chunks := v, end_clock := i }
 
 /-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::remap_slots]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 971:4-978:5
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1111:4-1117:5
     Visibility: public -/
 def client_blocks.ClientBlocksCore.remap_slots
   (self : client_blocks.ClientBlocksCore) (moved : Slice Std.U32) :
   Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
-  let (cap, head, len) ← client_blocks.ClientBlocksCore.ring self
-  let b ← client_blocks.ClientBlocksCore.slots_moved self cap head len moved
+  let b ← client_blocks.ClientBlocksCore.slots_moved self moved
   if b
   then
-    let self1 ←
-      client_blocks.ClientBlocksCore.rename_slots self cap head len moved
+    let self1 ← client_blocks.ClientBlocksCore.rename_slots self moved
     ok (core.result.Result.Ok (), self1)
   else ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::mark_deleted]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 982:4-1000:5
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::mark_deleted_at]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1121:4-1138:5
     Visibility: public -/
-def client_blocks.ClientBlocksCore.mark_deleted
-  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
+def client_blocks.ClientBlocksCore.mark_deleted_at
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) (off : Std.Usize)
+  :
   Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
-  let o ← client_blocks.ClientBlocksCore.slot_at self index
-  match o with
-  | none =>
-    ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
-  | some slot =>
+  let b ← client_blocks.ClientBlocksCore.valid_pos self chunk off
+  if b
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks chunk
     let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+        off
     let block ← client_blocks.unpack i
     match block.kind with
     | client_blocks.BlockKindCore.Item idx =>
       let i1 ←
         client_blocks.pack
           { block with kind := (client_blocks.BlockKindCore.DeletedItem idx) }
-      let (_, index_mut_back) ←
+      let (v1, index_mut_back) ←
         alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          Std.U128) self.buf slot
-      let v := index_mut_back i1
-      ok (core.result.Result.Ok (), { self with buf := v })
+          (alloc.vec.Vec Std.U128)) self.chunks chunk
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          Std.U128) v1 off
+      let v2 := index_mut_back1 i1
+      let v3 := index_mut_back v2
+      ok (core.result.Result.Ok (), { self with chunks := v3 })
     | client_blocks.BlockKindCore.DeletedItem _ =>
       ok (core.result.Result.Ok (), self)
     | client_blocks.BlockKindCore.Gc =>
       ok (core.result.Result.Err client_blocks.StoreError.NotAnItem, self)
     | client_blocks.BlockKindCore.Skip =>
       ok (core.result.Result.Err client_blocks.StoreError.NotAnItem, self)
+  else ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
 
-/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::mark_gc]:
-    Source: 'y-octo-core/src/client_blocks.rs', lines 1005:4-1023:5
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::mark_deleted]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1142:4-1148:5
     Visibility: public -/
-def client_blocks.ClientBlocksCore.mark_gc
+def client_blocks.ClientBlocksCore.mark_deleted
   (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
-  Result ((core.result.Result Std.U32 client_blocks.StoreError) ×
+  Result ((core.result.Result Unit client_blocks.StoreError) ×
     client_blocks.ClientBlocksCore)
   := do
-  let o ← client_blocks.ClientBlocksCore.slot_at self index
+  let o ← client_blocks.ClientBlocksCore.locate_index self index
   match o with
   | none =>
     ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
-  | some slot =>
+  | some pos =>
+    let (c, off) := pos
+    client_blocks.ClientBlocksCore.mark_deleted_at self c off
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::mark_gc_at]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1153:4-1170:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.mark_gc_at
+  (self : client_blocks.ClientBlocksCore) (chunk : Std.Usize) (off : Std.Usize)
+  :
+  Result ((core.result.Result Std.U32 client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  let b ← client_blocks.ClientBlocksCore.valid_pos self chunk off
+  if b
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U128)) self.chunks chunk
     let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128)
-        self.buf slot
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U128) v
+        off
     let block ← client_blocks.unpack i
     match block.kind with
     | client_blocks.BlockKindCore.Item _ =>
@@ -1771,15 +2562,36 @@ def client_blocks.ClientBlocksCore.mark_gc
       let i1 ←
         client_blocks.pack
           { block with kind := client_blocks.BlockKindCore.Gc }
-      let (_, index_mut_back) ←
+      let (v1, index_mut_back) ←
         alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          Std.U128) self.buf slot
-      let v := index_mut_back i1
-      ok (core.result.Result.Ok idx, { self with buf := v })
+          (alloc.vec.Vec Std.U128)) self.chunks chunk
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          Std.U128) v1 off
+      let v2 := index_mut_back1 i1
+      let v3 := index_mut_back v2
+      ok (core.result.Result.Ok idx, { self with chunks := v3 })
     | client_blocks.BlockKindCore.Gc =>
       ok (core.result.Result.Err client_blocks.StoreError.NotAnItem, self)
     | client_blocks.BlockKindCore.Skip =>
       ok (core.result.Result.Err client_blocks.StoreError.NotAnItem, self)
+  else ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+
+/-- [y_octo_core::client_blocks::{y_octo_core::client_blocks::ClientBlocksCore}::mark_gc]:
+    Source: 'y-octo-core/src/client_blocks.rs', lines 1175:4-1181:5
+    Visibility: public -/
+def client_blocks.ClientBlocksCore.mark_gc
+  (self : client_blocks.ClientBlocksCore) (index : Std.Usize) :
+  Result ((core.result.Result Std.U32 client_blocks.StoreError) ×
+    client_blocks.ClientBlocksCore)
+  := do
+  let o ← client_blocks.ClientBlocksCore.locate_index self index
+  match o with
+  | none =>
+    ok (core.result.Result.Err client_blocks.StoreError.MissingStruct, self)
+  | some pos =>
+    let (c, off) := pos
+    client_blocks.ClientBlocksCore.mark_gc_at self c off
 
 /-- [y_octo_core::clock_search::find_clock_segment]: loop body 0:
     Source: 'y-octo-core/src/clock_search.rs', lines 7:4-20:1
@@ -13747,9 +14559,10 @@ def item_space.ItemSpaceCore.alloc
             let i1 ← self.slots % item_space.CHUNK_SIZE
             if i1 = 0#usize
             then
-              let cells ←
-                alloc.vec.Vec.push (alloc.vec.Vec.new (Option T)) (some item)
-              let v ← alloc.vec.Vec.push self.rest cells
+              let cells :=
+                alloc.vec.Vec.with_capacity (Option T) item_space.CHUNK_SIZE
+              let cells1 ← alloc.vec.Vec.push cells (some item)
+              let v ← alloc.vec.Vec.push self.rest cells1
               let i2 ← self.slots + 1#usize
               let i3 ← lift (UScalar.cast .U32 self.slots)
               ok (core.result.Result.Ok i3,
@@ -18622,7 +19435,7 @@ def yata_store.YataStoreCore.merge_adjacent
     let cec ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
         yata_store.ClientEntryCore) self.clients ci
-    let i ← client_blocks.ClientBlocksCore.impl.len cec.blocks
+    let i ← client_blocks.ClientBlocksCore.len cec.blocks
     if next_pos >= i
     then ok (core.result.Result.Ok false, self)
     else
@@ -18827,7 +19640,7 @@ def yata_store.YataStoreCore.delete_range
         then
           ok (core.result.Result.Err client_blocks.StoreError.Capacity, self)
         else
-          let i2 ← client_blocks.ClientBlocksCore.impl.len cec.blocks
+          let i2 ← client_blocks.ClientBlocksCore.len cec.blocks
           let i3 ← client_blocks.MAX_BLOCKS - 2#usize
           if i2 > i3
           then

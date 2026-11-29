@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace YoctoCore.Code
 
 /-- [y_octo_core::client_blocks::StoreError]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 46:0-56:1
+    Source: 'y-octo-core/src/client_blocks.rs', lines 48:0-58:1
     Visibility: public -/
 @[discriminant isize]
 inductive client_blocks.StoreError where
@@ -36,7 +36,7 @@ inductive client_blocks.StoreError where
 | Capacity : client_blocks.StoreError
 
 /-- [y_octo_core::client_blocks::BlockKindCore]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 62:0-67:1
+    Source: 'y-octo-core/src/client_blocks.rs', lines 64:0-69:1
     Visibility: public -/
 @[discriminant isize]
 inductive client_blocks.BlockKindCore where
@@ -46,19 +46,17 @@ inductive client_blocks.BlockKindCore where
 | Skip : client_blocks.BlockKindCore
 
 /-- [y_octo_core::client_blocks::BlockRefCore]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 127:0-130:1
+    Source: 'y-octo-core/src/client_blocks.rs', lines 129:0-132:1
     Visibility: public -/
 structure client_blocks.BlockRefCore where
   clock : Std.U64
   kind : client_blocks.BlockKindCore
 
 /-- [y_octo_core::client_blocks::ClientBlocksCore]
-    Source: 'y-octo-core/src/client_blocks.rs', lines 328:0-336:1
+    Source: 'y-octo-core/src/client_blocks.rs', lines 425:0-429:1
     Visibility: public -/
 structure client_blocks.ClientBlocksCore where
-  buf : alloc.vec.Vec Std.U128
-  head : Std.U32
-  len : Std.U32
+  chunks : alloc.vec.Vec (alloc.vec.Vec Std.U128)
   end_clock : Std.U64
 
 /-- [y_octo_core::decoder_v1::DecodeLimitsCore]

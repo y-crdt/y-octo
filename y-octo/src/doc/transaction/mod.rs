@@ -35,10 +35,12 @@ use std::{
 };
 
 use super::{
-    store::{ChangedTypeRefs, Collector, StoreRef},
+    store::{ChangedTypeRefs, StoreRef},
     *,
 };
-use crate::sync::{Arc, AtomicBool, Mutex, Ordering, RwLockReadGuard, RwLockWriteGuard, Weak, thread_local};
+use crate::sync::{
+    Arc, AtomicBool, AtomicUsize, Mutex, Ordering, RwLockReadGuard, RwLockWriteGuard, Weak, thread_local,
+};
 
 trait OriginValue: Send + Sync {
     fn as_any(&self) -> &dyn StdAny;
@@ -451,10 +453,20 @@ struct Delivery {
 }
 
 /// Subscribers of a document and the queue of events waiting for them.
-#[derive(Default)]
 pub(crate) struct EventHub {
     subscribers: Mutex<(u64, Vec<(u64, Callback)>)>,
+    subscriber_count: AtomicUsize,
     delivery: Mutex<Delivery>,
+}
+
+impl Default for EventHub {
+    fn default() -> Self {
+        Self {
+            subscribers: Mutex::new((0, Vec::new())),
+            subscriber_count: AtomicUsize::new(0),
+            delivery: Mutex::new(Delivery::default()),
+        }
+    }
 }
 
 impl fmt::Debug for EventHub {
@@ -464,6 +476,12 @@ impl fmt::Debug for EventHub {
 }
 
 impl EventHub {
+    #[inline]
+    pub(crate) fn has_subscribers_fast(&self) -> bool {
+        self.subscriber_count.load(Ordering::Acquire) != 0
+    }
+
+    #[cfg(feature = "session")]
     pub(crate) fn has_subscribers(&self) -> bool {
         let guard = self.subscribers.lock().unwrap();
         !guard.1.is_empty()
@@ -474,6 +492,7 @@ impl EventHub {
         subscribers.0 += 1;
         let id = subscribers.0;
         subscribers.1.push((id, callback));
+        self.subscriber_count.store(subscribers.1.len(), Ordering::Release);
         Subscription {
             hub: Arc::downgrade(self),
             id,
@@ -483,11 +502,15 @@ impl EventHub {
     fn unsubscribe(&self, id: u64) {
         let callback = {
             let mut subscribers = self.subscribers.lock().unwrap();
-            subscribers
+            let removed = subscribers
                 .1
                 .iter()
                 .position(|(other, _)| *other == id)
-                .map(|index| subscribers.1.remove(index).1)
+                .map(|index| subscribers.1.remove(index).1);
+            if removed.is_some() {
+                self.subscriber_count.store(subscribers.1.len(), Ordering::Release);
+            }
+            removed
         };
         if let Some(callback) = callback {
             AfterUnlock::DropCallbacks(vec![callback]).schedule();
@@ -844,36 +867,89 @@ pub(crate) fn commit_store(
     maintenance_origin: Option<Origin>,
     capture_event: bool,
 ) -> (Option<Box<CommitEvent>>, Option<Box<CommitEvent>>) {
+    commit_store_inner(
+        store,
+        before_state,
+        local,
+        capture_history,
+        origin,
+        incoming,
+        maintenance_origin,
+        capture_event,
+        true,
+    )
+}
+
+/// Commits a remote update that already linearized with no subscribers and no
+/// history hook (e.g. when formatted text or pending updates still need the
+/// full commit/cleanup pipeline).
+pub(crate) fn commit_remote_no_subscribers(store: &mut DocStore, before_state: &mut StateVector) {
+    let mut local = false;
+    let mut capture_history = false;
+    let mut incoming = None;
+    let _ = commit_store_inner(
+        store,
+        before_state,
+        &mut local,
+        &mut capture_history,
+        &None,
+        &mut incoming,
+        None,
+        false,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_store_inner(
+    store: &mut DocStore,
+    before_state: &mut StateVector,
+    local: &mut bool,
+    capture_history: &mut bool,
+    origin: &Option<Origin>,
+    incoming: &mut Option<IncomingUpdate>,
+    maintenance_origin: Option<Origin>,
+    capture_event: bool,
+    check_subscribers: bool,
+) -> (Option<Box<CommitEvent>>, Option<Box<CommitEvent>>) {
     let is_local = *local;
-    let collector = mem::take(&mut store.collector);
     let after_state = store.get_state_vector();
+
+    // 1. what changed
+    let changes = !store.collector.deleted.is_empty()
+        || !store.collector.changed.is_empty()
+        || after_state
+            .iter()
+            .any(|(client, clock)| *clock > before_state.get(client));
+    let hub = (changes && check_subscribers && store.events.has_subscribers_fast()).then(|| store.events.clone());
+    // Keep subscription changes serialized with enqueue when subscribers exist.
+    let subscribers = hub.as_ref().map(|hub| hub.subscribers.lock().unwrap());
+    let deliver = subscribers.as_ref().is_some_and(|guard| !guard.1.is_empty());
+    let need_event = changes && (deliver || capture_event);
+    let need_summary = need_event || (changes && *capture_history && store.history_hook.is_some());
+    let need_cleanup = !is_local && store.has_formatted_text && !store.collector.changed.is_empty();
+
+    // Materialize a `ChangedTypeRefs` HashMap only when cleanup or a commit
+    // summary needs it and `changed` is non-empty, avoiding per-commit
+    // `ahash::RandomState` construction.
+    let changed_map = ((need_cleanup || need_summary) && !store.collector.changed.is_empty())
+        .then(|| mem::take(&mut store.collector.changed).into_map());
+
     // Save format identities before GC/merge can erase their content.
-    let cleanup = if !is_local {
+    let cleanup = if need_cleanup {
         text::cleanup::CleanupPlan::after_remote(
             store,
             before_state,
             &after_state,
-            &collector.changed,
-            &collector.deleted,
+            changed_map.as_ref().expect("changed_map built for cleanup"),
+            &store.collector.deleted,
         )
     } else {
         text::cleanup::CleanupPlan::default()
     };
 
-    // 1. what changed
-    let changes = !collector.deleted.is_empty()
-        || !collector.changed.is_empty()
-        || after_state
-            .iter()
-            .any(|(client, clock)| *clock > before_state.get(client));
-    let hub = changes.then(|| store.events.clone());
-    // Keep subscription changes serialized with enqueue, including when
-    // there are no subscribers and we skip encoding.
-    let subscribers = hub.as_ref().map(|hub| hub.subscribers.lock().unwrap());
-    let deliver = subscribers.as_ref().is_some_and(|guard| !guard.1.is_empty());
-    let need_event = changes && (deliver || capture_event);
     // only built for someone who reads it
-    let summary = (need_event || (changes && *capture_history && store.history_hook.is_some())).then(|| {
+    let summary = need_summary.then(|| {
         let mut inserted = DeleteSet::default();
         for (client, clock) in after_state.iter() {
             let before = before_state.get(client);
@@ -881,19 +957,27 @@ pub(crate) fn commit_store(
                 inserted.add(*client, before, clock - before);
             }
         }
-        let (changed, ancestors) = changed_types(&store.type_arena, &collector.changed, before_state);
+        let (changed, ancestors) = changed_map.as_ref().map_or_else(
+            || (Vec::new(), Vec::new()),
+            |map| changed_types(&store.type_arena, map, before_state),
+        );
         CommitSummary {
             origin: maintenance_origin.clone().or_else(|| origin.clone()),
             local: is_local,
             before_state: before_state.clone(),
             after_state: after_state.clone(),
             inserted,
-            deleted: collector.deleted.clone(),
+            deleted: store.collector.deleted.clone(),
             changed,
             ancestors,
             incoming: incoming.take(),
-            subdocs_added: collector.subdocs_added.iter().map(|(_, guid)| guid.clone()).collect(),
-            subdocs_removed: collector.subdocs_removed.iter().cloned().collect(),
+            subdocs_added: store
+                .collector
+                .subdocs_added
+                .iter()
+                .map(|(_, guid)| guid.clone())
+                .collect(),
+            subdocs_removed: store.collector.subdocs_removed.iter().cloned().collect(),
         }
     });
 
@@ -902,57 +986,50 @@ pub(crate) fn commit_store(
         && let Some(summary) = &summary
         && let Some(mut hook) = store.history_hook.take()
     {
+        // The history stage only collects released ranges: it adds merge
+        // points (children it replaced), never deletions or changed types.
+        let merges = mem::take(&mut store.collector.merges);
         hook.on_commit(store, summary);
         store.history_hook = Some(hook);
+        if store.collector.merges.is_empty() {
+            store.collector.merges = merges;
+        } else {
+            store.collector.merges.extend(merges);
+        }
     }
 
     // 3., 4. GC and merge of what this transaction touched
-    let Collector {
-        mut changed,
-        deleted,
-        merges,
-        mut subdocs_added,
-        mut subdocs_removed,
-    } = collector;
-    // The history stage only collects released ranges: it adds merge
-    // points (children it replaced), never deletions.
-    debug_assert!(store.collector.deleted.is_empty());
-    store.collector.deleted = deleted;
-    if store.collector.merges.is_empty() {
-        store.collector.merges = merges;
-    } else {
-        store.collector.merges.extend(merges);
-    }
     let client = store.client();
     let client_clock_advanced = !is_local && after_state.get(&client) != before_state.get(&client);
     store.optimize(store.gc, after_state);
-    debug_assert!(store.collector.is_empty());
 
     // 5. remote changes move items under the search markers of the types
     // they touch (Yjs `AbstractType._callObserver`)
     if !is_local {
-        for ty in changed.keys() {
-            if let Some(ty) = store.type_arena.get_mut(*ty)
-                && let Some(markers) = &mut ty.markers
-            {
-                markers.clear();
+        if let Some(changed) = &changed_map {
+            for ty in changed.keys() {
+                if let Some(ty) = store.type_arena.get_mut(*ty)
+                    && let Some(markers) = &mut ty.markers
+                {
+                    markers.clear();
+                }
+            }
+        } else {
+            for ty in store.collector.changed.iter_types() {
+                if let Some(ty) = store.type_arena.get_mut(ty)
+                    && let Some(markers) = &mut ty.markers
+                {
+                    markers.clear();
+                }
             }
         }
     }
 
-    // Return small collector buffers to avoid per-transaction reallocation.
-    if store.collector.changed.capacity() == 0 && changed.capacity() <= store::COLLECTOR_REUSE_MAX_CAP {
-        changed.clear();
-        store.collector.changed = changed;
-    }
-    if store.collector.subdocs_added.capacity() == 0 && subdocs_added.capacity() <= store::COLLECTOR_REUSE_MAX_CAP {
-        subdocs_added.clear();
-        store.collector.subdocs_added = subdocs_added;
-    }
-    if store.collector.subdocs_removed.capacity() == 0 && subdocs_removed.capacity() <= store::COLLECTOR_REUSE_MAX_CAP {
-        subdocs_removed.clear();
-        store.collector.subdocs_removed = subdocs_removed;
-    }
+    // Reset collector buffers in place (retaining small capacities).
+    store.collector.changed.clear_or_reset(store::COLLECTOR_REUSE_MAX_CAP);
+    store::clear_or_reset_vec(&mut store.collector.subdocs_added, store::COLLECTOR_REUSE_MAX_CAP);
+    store::clear_or_reset_vec(&mut store.collector.subdocs_removed, store::COLLECTOR_REUSE_MAX_CAP);
+    debug_assert!(store.collector.is_empty());
 
     // Another client advanced our clock: it uses our client ID. Yjs
     // `cleanupTransactions` switches to a new ID so our next edits cannot
@@ -1013,7 +1090,7 @@ pub(crate) fn commit_store(
         cleanup.run(store);
         // Keep the original origin owned by this transaction so its
         // destructor can defer release until the outermost unlock.
-        let (cleanup_ev, _) = commit_store(
+        let (cleanup_ev, _) = commit_store_inner(
             store,
             before_state,
             local,
@@ -1022,11 +1099,58 @@ pub(crate) fn commit_store(
             incoming,
             Some(Origin::new(text::cleanup::FormattingCleanup)),
             capture_event,
+            check_subscribers,
         );
         captured_cleanup = cleanup_ev;
     }
 
     (captured_primary, captured_cleanup)
+}
+
+/// Fast remote commit path when there are no subscribers, no history hook, and
+/// no formatted text in the document: avoids `StateVector` and `HashMap`
+/// allocations while matching `commit_store`'s remote marker invalidation,
+/// GC/merge, client-collision handling, and `commit_seq` semantics.
+pub(crate) fn apply_remote_fast_commit(
+    store: &mut DocStore,
+    gc: bool,
+    touched_clients: &[Client],
+    clock_advanced: bool,
+    own_client_advanced: bool,
+) {
+    let changes = clock_advanced || !store.collector.deleted.is_empty() || !store.collector.changed.is_empty();
+
+    for ty in store.collector.changed.iter_types() {
+        if let Some(ty) = store.type_arena.get_mut(ty)
+            && let Some(markers) = &mut ty.markers
+        {
+            markers.clear();
+        }
+    }
+
+    if changes || !store.collector.is_empty() {
+        store.optimize_clients(gc, touched_clients);
+    } else {
+        store.finish_item_space();
+    }
+
+    store.collector.changed.clear_or_reset(store::COLLECTOR_REUSE_MAX_CAP);
+    store::clear_or_reset_vec(&mut store.collector.subdocs_added, store::COLLECTOR_REUSE_MAX_CAP);
+    store::clear_or_reset_vec(&mut store.collector.subdocs_removed, store::COLLECTOR_REUSE_MAX_CAP);
+    debug_assert!(store.collector.is_empty());
+
+    if own_client_advanced {
+        #[cfg(feature = "random")]
+        store.set_client(random_client_id());
+        #[cfg(not(feature = "random"))]
+        {
+            store.client_required = true;
+        }
+    }
+
+    if changes {
+        store.commit_seq += 1;
+    }
 }
 
 /// Fast path for implicit local single-operation writes (`YTypeRef::write`):
@@ -1044,19 +1168,21 @@ pub(crate) fn transact_local_implicit<R>(
     if !store.collector.is_empty() {
         return Err(JwstCodecError::OpenTransactionFrame);
     }
+    transact_local_implicit_locked(&mut store, f)
+}
+
+fn transact_local_implicit_locked<R>(
+    store: &mut DocStore,
+    f: impl FnOnce(&mut DocStore) -> JwstCodecResult<R>,
+) -> JwstCodecResult<R> {
     let client = store.client();
     let before_clock = store.get_state(client);
-    let result = f(&mut store);
+    let result = f(store);
     debug_assert_eq!(store.client(), client);
     let after_clock = store.get_state(client);
     let changes =
         after_clock > before_clock || !store.collector.deleted.is_empty() || !store.collector.changed.is_empty();
-    let deliver = if changes {
-        let guard = store.events.subscribers.lock().unwrap();
-        !guard.1.is_empty()
-    } else {
-        false
-    };
+    let deliver = changes && store.events.has_subscribers_fast();
     if !deliver && store.history_hook.is_none() {
         if changes || !store.collector.is_empty() {
             let gc = store.gc;
@@ -1079,7 +1205,7 @@ pub(crate) fn transact_local_implicit<R>(
     let mut capture_history = true;
     let mut incoming = None;
     let _ = commit_store(
-        &mut store,
+        store,
         &mut before_state,
         &mut local,
         &mut capture_history,
@@ -1089,6 +1215,93 @@ pub(crate) fn transact_local_implicit<R>(
         false,
     );
     result
+}
+
+/// Fast path for implicit local plain-text inserts (`Text::insert`,
+/// `XMLText::insert`): tries in-place append under the write lock when there
+/// are no subscribers or history hook, falling back under the same lock and
+/// recording the post-commit cursor for consecutive mid-document typing.
+pub(crate) fn transact_local_text_insert(
+    store_ref: &StoreRef,
+    ty: TypeIdx,
+    char_index: u64,
+    text: String,
+) -> JwstCodecResult {
+    let mut store = write_store(store_ref)?;
+    if store.client_required {
+        return Err(JwstCodecError::ClientIdRequired);
+    }
+    if !store.collector.is_empty() {
+        return Err(JwstCodecError::OpenTransactionFrame);
+    }
+    if !store.events.has_subscribers_fast()
+        && store.history_hook.is_none()
+        && store.try_fast_text_append(ty, char_index, &text)?
+    {
+        return Ok(());
+    }
+    let add_len = if text.is_ascii() {
+        text.len() as u64
+    } else {
+        text.chars().map(|c| c.len_utf16() as u64).sum()
+    };
+    let seq_before = store.commit_seq;
+    let res = transact_local_implicit_locked(&mut store, |store| {
+        store.edit_type(ty, |store, ty| text::text_insert(store, ty, char_index, text))
+    });
+    if res.is_ok()
+        && add_len > 0
+        && store.commit_seq != seq_before
+        && let Some(end_char) = char_index.checked_add(add_len)
+    {
+        store.record_text_cursor(ty, end_char);
+    }
+    res
+}
+
+/// Fast path for implicit local text removals (`Text::remove`,
+/// `XMLText::remove`): tries in-place tail removal under the write lock when
+/// there are no subscribers or history hook, falling back under the same lock
+/// and recording the post-commit cursor for consecutive mid-document
+/// backspaces.
+pub(crate) fn transact_local_text_remove(store_ref: &StoreRef, ty: TypeIdx, idx: u64, len: u64) -> JwstCodecResult {
+    let mut store = write_store(store_ref)?;
+    if store.client_required {
+        return Err(JwstCodecError::ClientIdRequired);
+    }
+    if !store.collector.is_empty() {
+        return Err(JwstCodecError::OpenTransactionFrame);
+    }
+    if !store.events.has_subscribers_fast()
+        && store.history_hook.is_none()
+        && store.try_fast_text_tail_remove(ty, idx, len)?
+    {
+        return Ok(());
+    }
+    let seq_before = store.commit_seq;
+    let mut deleted_start: Option<Id> = None;
+    let res = transact_local_implicit_locked(&mut store, |store| {
+        let r = store.edit_type(ty, |store, ty| text::text_remove(store, ty, idx, len));
+        if r.is_ok()
+            && len == 1
+            && idx > 0
+            && store.collector.deleted.len() == 1
+            && let Some((&c, ranges)) = store.collector.deleted.iter().next()
+            && ranges.ranges_len() == 1
+            && let Some(first_range) = ranges.into_iter().next()
+            && first_range.end.saturating_sub(first_range.start) == 1
+        {
+            deleted_start = Some(Id::new(c, first_range.start));
+        }
+        r
+    });
+    if res.is_ok()
+        && store.commit_seq != seq_before
+        && let Some(del_id) = deleted_start
+    {
+        store.record_text_remove_cursor(ty, idx, del_id);
+    }
+    res
 }
 
 /// A local transaction that creates no structs of its own (history
@@ -1198,6 +1411,7 @@ fn encode_commit(store: &DocStore, before: &StateVector, deleted: &DeleteSet) ->
 
 /// Single-client variant of [`encode_commit`] for local standalone commits
 /// where only `client` may have advanced from `before_clock` to `after_clock`.
+#[cfg(feature = "session")]
 pub(crate) fn encode_local_commit(
     store: &DocStore,
     client: Client,

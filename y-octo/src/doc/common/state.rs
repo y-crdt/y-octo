@@ -35,6 +35,11 @@ fn sv_varint_err_rem(input: &[u8]) -> usize {
 pub struct StateVector(ClientMap<Clock>);
 
 impl StateVector {
+    #[inline]
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self(ClientMap::with_capacity(capacity))
+    }
+
     pub fn set_max(&mut self, client: Client, clock: Clock) {
         self.entry(client)
             .and_modify(|m_clock| {

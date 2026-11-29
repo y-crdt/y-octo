@@ -1211,8 +1211,8 @@ theorem alloc_spec (s : item_space.ItemSpaceCore T) (x : T) (limit : Std.Usize) 
             have hrmax : s.rest.val.length < Std.Usize.max := by
               have := hg.rest
               omega
-            have hemp : (alloc.vec.Vec.new (Option T)).val.length < Std.Usize.max := by
-              simp
+            have hemp : (alloc.vec.Vec.with_capacity (Option T) 1024#usize).val.length < Std.Usize.max := by
+              simp [alloc.vec.Vec.with_capacity]
               omega
             step as ⟨cells, hcells⟩
             step as ⟨v, hv⟩
@@ -1221,7 +1221,7 @@ theorem alloc_spec (s : item_space.ItemSpaceCore T) (x : T) (limit : Std.Usize) 
             step with UScalar.cast_inBounds_spec UScalarTy.U32 s.slots hcastu as ⟨slot, hslot⟩
             have hcv : cells.val = [some x] := by
               rw [hcells]
-              simp
+              simp [alloc.vec.Vec.with_capacity]
             have hfl : s.first.val.length = 1024 := by
               have := hg.first
               omega

@@ -301,6 +301,22 @@ impl YTypeRef {
         transact_local_implicit(&store_ref, |store| self.write_locked(store, f))
     }
 
+    /// Runs a plain-text insert in an implicit write transaction, taking the
+    /// fast tail-append path when applicable.
+    pub(crate) fn write_text_insert(&self, char_index: u64, text: String) -> JwstCodecResult {
+        let store_ref = self.store_ref()?;
+        let ty = self.idx()?;
+        transaction::transact_local_text_insert(&store_ref, ty, char_index, text)
+    }
+
+    /// Runs a text removal in an implicit write transaction, taking the fast
+    /// tail-remove path when applicable.
+    pub(crate) fn write_text_remove(&self, idx: u64, len: u64) -> JwstCodecResult {
+        let store_ref = self.store_ref()?;
+        let ty = self.idx()?;
+        transaction::transact_local_text_remove(&store_ref, ty, idx, len)
+    }
+
     /// Runs an edit of this type of `store` under the document's write lock,
     /// see [DocStore::edit_type].
     pub(in crate::doc) fn write_locked<R>(

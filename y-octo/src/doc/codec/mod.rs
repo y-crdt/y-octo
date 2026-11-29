@@ -25,6 +25,7 @@ pub(crate) use item::{Item, ItemRef};
 pub(crate) use item_flag::{ItemFlag, item_flags};
 pub(crate) use refs::Node;
 pub use update::Update;
+pub(crate) use update::{BatchEntry, DecodedBatch, PendingUpdate};
 #[cfg(test)]
 pub(crate) use utils::*;
 pub use wire::{diff_update_v1, encode_state_vector_from_update_v1, validate_update_v1};

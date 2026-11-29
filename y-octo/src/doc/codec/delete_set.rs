@@ -1,8 +1,10 @@
 use std::{
-    collections::{VecDeque, hash_map::Entry},
+    collections::hash_map::Entry,
     mem,
     ops::{Deref, Range},
 };
+
+use y_octo_core::order_range::ClockRange;
 
 use super::*;
 use crate::doc::OrderRange;
@@ -67,33 +69,83 @@ impl<const N: usize> From<[(Client, Vec<Range<u64>>); N]> for DeleteSet {
 }
 
 impl DeleteSet {
-    /// Builds a set from `(client, range)` pairs in any order, in
-    /// `O(k log k)`. Decoders collect into this rather than adding ranges one
-    /// at a time, which is quadratic for out-of-order wire input.
-    pub(crate) fn from_flat_ranges(mut ranges: Vec<(Client, Range<u64>)>) -> Self {
-        ranges.sort_unstable_by_key(|(client, range)| (*client, range.start, range.end));
+    /// Builds a set from `(client, range)` pairs in any order, in `O(k)` when
+    /// clients are strictly ordered (as canonical Yjs/y-octo wire updates emit
+    /// them) and ranges per client are non-decreasing, or `O(k log k)`
+    /// otherwise.
+    pub(crate) fn from_flat_ranges(ranges: Vec<(Client, Range<u64>)>) -> Self {
+        let mut set = Self::default();
+        Self::from_flat_ranges_into(&mut set, ranges);
+        set
+    }
 
-        let mut clients = ClientMap::default();
+    pub(crate) fn from_flat_ranges_into(target: &mut Self, mut ranges: Vec<(Client, Range<u64>)>) {
+        if ranges.is_empty() {
+            return;
+        }
+        // Fast path for canonical wire input: clients strictly descending (or
+        // strictly ascending) so each client appears in one contiguous run,
+        // with non-decreasing range starts within each client.
+        let mut needs_sort = false;
+        let mut prev_client = ranges[0].0;
+        let mut prev_start = 0u64;
+        let mut client_dir: i8 = 0; // 0 = unset, -1 = descending, 1 = ascending
+        for &(client, ref range) in &ranges {
+            if client == prev_client {
+                if !range.is_empty() {
+                    if range.start < prev_start {
+                        needs_sort = true;
+                        break;
+                    }
+                    prev_start = range.start;
+                }
+            } else {
+                let step = if client < prev_client { -1 } else { 1 };
+                if client_dir == 0 {
+                    client_dir = step;
+                } else if client_dir != step {
+                    needs_sort = true;
+                    break;
+                }
+                prev_client = client;
+                prev_start = if range.is_empty() { 0 } else { range.start };
+            }
+        }
+        if needs_sort {
+            ranges.sort_unstable_by_key(|(client, range)| (*client, range.start, range.end));
+        }
+
         let mut ranges = ranges.into_iter().filter(|(_, range)| !range.is_empty()).peekable();
         while let Some((client, mut last)) = ranges.next() {
             // stays unallocated for a client with a single merged range
-            let mut earlier = VecDeque::new();
+            let mut earlier = Vec::new();
             while let Some((_, range)) = ranges.next_if(|(next, _)| *next == client) {
                 if last.end >= range.start {
                     last.end = last.end.max(range.end);
                 } else {
-                    earlier.push_back(mem::replace(&mut last, range));
+                    let done = mem::replace(&mut last, range);
+                    earlier.push(ClockRange {
+                        start: done.start,
+                        end: done.end,
+                    });
                 }
             }
             let merged = if earlier.is_empty() {
                 OrderRange::from(last)
             } else {
-                earlier.push_back(last);
-                OrderRange::from_sorted_disjoint(earlier)
+                earlier.push(ClockRange {
+                    start: last.start,
+                    end: last.end,
+                });
+                OrderRange::from_sorted_disjoint_vec(earlier)
             };
-            clients.insert(client, merged);
+            match target.clients.entry(client) {
+                Entry::Occupied(mut e) => e.get_mut().merge(merged),
+                Entry::Vacant(e) => {
+                    e.insert(merged);
+                }
+            }
         }
-        Self { clients }
     }
 
     /// Adds the half-open range `from..from.saturating_add(len)`: a range

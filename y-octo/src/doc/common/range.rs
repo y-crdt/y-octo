@@ -173,6 +173,11 @@ impl OrderRange {
         Self(CoreRange::from_sorted_disjoint_with_capacity(converted, hint))
     }
 
+    pub(crate) fn from_sorted_disjoint_vec(ranges: Vec<ClockRange>) -> Self {
+        let hint = ranges.capacity();
+        Self(CoreRange::from_sorted_disjoint_with_capacity(ranges, hint))
+    }
+
     pub fn ranges_len(&self) -> usize {
         self.0.len()
     }
@@ -246,6 +251,16 @@ impl Iterator for OrderRangeIter<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.first.next().or_else(|| self.second.next()).copied().map(to_range)
+    }
+}
+
+impl DoubleEndedIterator for OrderRangeIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.second
+            .next_back()
+            .or_else(|| self.first.next_back())
+            .copied()
+            .map(to_range)
     }
 }
 

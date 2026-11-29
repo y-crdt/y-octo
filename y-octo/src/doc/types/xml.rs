@@ -634,8 +634,7 @@ impl XMLText {
     #[inline]
     pub fn insert<T: ToString>(&mut self, char_index: u64, str: T) -> JwstCodecResult {
         let str = str.to_string();
-        self.as_inner()
-            .write(|store, ty| text::text_insert(store, ty, char_index, str))
+        self.as_inner().write_text_insert(char_index, str)
     }
 
     pub fn insert_embed<V: Into<Any>>(&mut self, char_index: u64, embed: V) -> JwstCodecResult {
@@ -651,8 +650,7 @@ impl XMLText {
 
     #[inline]
     pub fn remove(&mut self, char_index: u64, len: u64) -> JwstCodecResult {
-        self.as_inner()
-            .write(|store, ty| text::text_remove(store, ty, char_index, len))
+        self.as_inner().write_text_remove(char_index, len)
     }
 
     pub fn to_delta(&self) -> TextDelta {

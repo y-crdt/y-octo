@@ -43,10 +43,11 @@ impl Builder {
         for type_id in 0..self.types.len() {
             let raw = &self.types[type_id];
             let mut map = Vec::with_capacity(raw.map.len());
-            for (key, node_id) in &raw.map {
-                let node = &self.nodes[*node_id as usize];
+            for (key, chain) in &raw.map {
+                let node_id = chain.tail;
+                let node = &self.nodes[node_id as usize];
                 if !node.deleted()
-                    && let Some(value) = self.freeze_value(*node_id, &mut any)?
+                    && let Some(value) = self.freeze_value(node_id, &mut any)?
                 {
                     map.push((*key, value));
                 }
@@ -90,6 +91,7 @@ impl Builder {
             keys: self.keys,
             any,
             types,
+            incomplete: self.incomplete,
         })
     }
 

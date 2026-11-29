@@ -127,6 +127,9 @@ pub(crate) trait Sink<'a>: Sized {
     fn any_event(&mut self, event: AnyEvent<'a>) -> Result<()>;
     fn any_finish(&mut self, range: Range<usize>) -> Result<Self::Any>;
 
+    fn begin_delete_client(&mut self, _client: u64, _count: usize) -> Result<()> {
+        Ok(())
+    }
     fn delete_range(&mut self, client: u64, range: Range<u64>) -> Result<()>;
     fn finish(self) -> Result<Self::Output>;
 }
@@ -217,7 +220,9 @@ pub(crate) fn map_core_error(err: CodecError) -> Error {
 struct Adapter<'a, S: Sink<'a>> {
     input: &'a [u8],
     sink: S,
-    seen_clients: crate::doc::HashSet<u64>,
+    seen_inline: [u64; 4],
+    seen_len: u8,
+    seen_overflow: Option<crate::doc::HashSet<u64>>,
     pending_content: Option<S::Content>,
     pending_any: Option<S::Any>,
     early_strs: [Option<&'a str>; 4],
@@ -229,12 +234,31 @@ impl<'a, S: Sink<'a>> Adapter<'a, S> {
         Self {
             input,
             sink,
-            seen_clients: crate::doc::HashSet::default(),
+            seen_inline: [0; 4],
+            seen_len: 0,
+            seen_overflow: None,
             pending_content: None,
             pending_any: None,
             early_strs: [None; 4],
             error: None,
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_client_overflow(&mut self, client: u64) -> core::result::Result<bool, CodecError> {
+        let set = self.seen_overflow.get_or_insert_with(|| {
+            let mut set = crate::doc::HashSet::default();
+            set.reserve(8);
+            set.extend(self.seen_inline);
+            set
+        });
+        if !set.insert(client) {
+            return Err(self.abort(Error::Codec(JwstCodecError::IncompleteDocument(format!(
+                "duplicate struct block for client {client}"
+            )))));
+        }
+        Ok(true)
     }
 
     #[cold]
@@ -353,12 +377,21 @@ impl<'a, S: Sink<'a>> core_v1::V1Sink for Adapter<'a, S> {
 
     #[cfg_attr(not(debug_assertions), inline(always))]
     fn record_client(&mut self, client: u64) -> core::result::Result<bool, CodecError> {
-        if !self.seen_clients.insert(client) {
+        if self.seen_overflow.is_some() {
+            return self.record_client_overflow(client);
+        }
+        let len = self.seen_len as usize;
+        if self.seen_inline[..len].contains(&client) {
             return Err(self.abort(Error::Codec(JwstCodecError::IncompleteDocument(format!(
                 "duplicate struct block for client {client}"
             )))));
         }
-        Ok(true)
+        if len < 4 {
+            self.seen_inline[len] = client;
+            self.seen_len = (len + 1) as u8;
+            return Ok(true);
+        }
+        self.record_client_overflow(client)
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]
@@ -668,8 +701,9 @@ impl<'a, S: Sink<'a>> core_v1::V1Sink for Adapter<'a, S> {
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]
-    fn begin_delete_client(&mut self, _client: u64, _count: usize) -> core::result::Result<(), CodecError> {
-        Ok(())
+    fn begin_delete_client(&mut self, client: u64, count: usize) -> core::result::Result<(), CodecError> {
+        let res = self.sink.begin_delete_client(client, count);
+        self.forward(res)
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]

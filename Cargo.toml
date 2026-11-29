@@ -36,7 +36,7 @@ resolver = "2"
   smol_str = "0.3"
   thiserror = "2"
   y-octo = { path = "./y-octo" }
-  y-octo-core = { path = "./y-octo-core", version = "0.1.0" }
+  y-octo-core = { path = "./y-octo-core", version = "0.2.0" }
 
 [profile.release]
 codegen-units = 1

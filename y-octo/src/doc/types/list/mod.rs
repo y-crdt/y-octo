@@ -383,13 +383,27 @@ pub(crate) fn check_remove(
 }
 
 fn remove_after(store: &mut DocStore, ty: TypeIdx, mut pos: ItemPosition, len: u64) -> JwstCodecResult {
-    {
+    if len == 0 {
+        return Ok(());
+    }
+    if !(store.type_arena.items.check_capacity(2).is_ok() && store.blocks_fit(2)) {
         let items = &store.type_arena.items;
         let inside = pos.left.filter(|_| pos.offset > 0);
         let start_cut = inside.and_then(|left| items.get(left)).map(|left| left.id + pos.offset);
         check_remove(store, inside.or(pos.right), pos.offset, len, start_cut)?;
     }
-    pos.normalize(store)?;
+    let mut first_block_pos = None;
+    if pos.offset > 0 {
+        debug_assert!(pos.left.is_some());
+        if let Some(left) = pos.left.and_then(|i| store.type_arena.items.get(i)) {
+            let (left, right, left_pos) = store.split_node_untracked(left.id, pos.offset)?;
+            pos.left = left.as_item();
+            pos.right = right.as_item();
+            pos.index += pos.offset;
+            pos.offset = 0;
+            first_block_pos = Some(left_pos + 1);
+        }
+    }
 
     let mut remaining = len;
 
@@ -402,16 +416,27 @@ fn remove_after(store: &mut DocStore, ty: TypeIdx, mut pos: ItemPosition, len: u
             break;
         };
 
+        let known_pos = first_block_pos.take();
         if indexable {
-            if remaining < content_len {
-                store.split_node(item_id, remaining)?;
+            let block_pos = if remaining < content_len {
+                let (_, _, left_pos) = store.split_node_untracked(item_id, remaining)?;
                 remaining = 0;
+                Some(left_pos)
             } else {
                 remaining -= content_len;
-            }
+                known_pos
+            };
 
             if let Some(item) = item_ref {
-                store.delete_item(item, Some(ty));
+                if let Some(block_pos) = block_pos {
+                    store.delete_item_at_pos(item, Some(ty), block_pos);
+                } else {
+                    store.delete_item(item, Some(ty));
+                }
+            }
+
+            if remaining == 0 {
+                break;
             }
         }
 

@@ -5,3 +5,5 @@ mod concurrency;
 mod hardening;
 #[cfg(not(loom))]
 mod live_edit;
+#[cfg(not(loom))]
+mod perf_fast_paths;

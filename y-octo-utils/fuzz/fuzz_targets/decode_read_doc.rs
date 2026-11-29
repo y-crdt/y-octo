@@ -67,9 +67,23 @@ fuzz_target!(|data: &[u8]| {
         max_any_depth: 32,
         max_content_bytes: 1 << 20,
     };
-    if data.len() <= limits.max_input_bytes
-        && let Ok(doc) = ReadDoc::from_full_update_v1_with_limits(data, limits)
-    {
-        project(&doc);
+    if data.len() > limits.max_input_bytes {
+        return;
+    }
+    let full = ReadDoc::from_full_update_v1_with_limits(data, limits.clone());
+    if let Ok(doc) = &full {
+        assert!(!doc.is_incomplete());
+        project(doc);
+    }
+    let partial = ReadDoc::from_update_v1_with_limits(data, limits);
+    assert!(!matches!(partial, Err(y_octo::ReadError::IncompleteSnapshot(_))));
+    if let Ok(doc) = &partial {
+        project(doc);
+        if full.is_ok() {
+            assert!(!doc.is_incomplete());
+        }
+        if doc.is_incomplete() {
+            assert!(full.is_err());
+        }
     }
 });

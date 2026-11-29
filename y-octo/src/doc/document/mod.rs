@@ -1,4 +1,13 @@
-use super::{history::StoreHistory, store::StoreRef, *};
+use std::collections::VecDeque;
+
+use y_octo_core::pending::{LocalStep, StructStep, check_local_readiness, classify_ready_step, dep_missing};
+
+use super::{
+    codec::{BatchEntry, DecodedBatch},
+    history::StoreHistory,
+    store::StoreRef,
+    *,
+};
 use crate::sync::{Arc, RwLock};
 
 #[cfg(feature = "debug")]
@@ -352,7 +361,7 @@ impl Doc {
             dangling_types: store.total_dangling_types(),
             pending_nodes: store.total_pending_nodes(),
             changed_types: store.collector.changed.len(),
-            changed_keys: store.collector.changed.values().map(Vec::len).sum(),
+            changed_keys: store.collector.changed.total_keys(),
         };
 
         for node in store.items.iter().flat_map(|(&client, blocks)| blocks.nodes(client)) {
@@ -381,7 +390,10 @@ impl Doc {
 
     #[cfg(feature = "debug")]
     pub fn clear_change_tracking(&self) {
-        or_released(write_store(&self.store).map(|mut store| store.collector.changed.clear()));
+        or_released(
+            write_store(&self.store)
+                .map(|mut store| store.collector.changed.clear_or_reset(store::COLLECTOR_REUSE_MAX_CAP)),
+        );
     }
 
     pub fn store_compare(&self, other: &Doc) -> bool {
@@ -438,9 +450,207 @@ impl Doc {
     /// An update that decodes is applied as by [Doc::apply_update], which
     /// says what an error leaves in the document.
     pub fn apply_update_from_binary_v1<T: AsRef<[u8]>>(&mut self, binary: T) -> JwstCodecResult {
-        let mut decoder = RawDecoder::new(binary.as_ref());
-        let update = Update::read(&mut decoder)?;
-        self.apply_update(update)
+        let buffer = binary.as_ref();
+        if buffer == [0, 0] {
+            let store = write_store(&self.store)?;
+            if !store.collector.is_empty() {
+                return Err(JwstCodecError::OpenTransactionFrame);
+            }
+            if store.pending.is_none() {
+                return Ok(());
+            }
+            drop(store);
+            return self.apply_update(Update::default());
+        }
+
+        let batch = Update::decode_batch_v1(buffer)?;
+        let mut store = write_store(&self.store)?;
+        if !store.collector.is_empty() {
+            return Err(JwstCodecError::OpenTransactionFrame);
+        }
+        if batch.clients.len() <= 1
+            && store.pending.is_none()
+            && !store.events.has_subscribers_fast()
+            && store.history_hook.is_none()
+            && !store.has_formatted_text
+        {
+            return Self::apply_single_client_batch_fast(&mut store, batch);
+        }
+        Self::apply_update_with_origin_locked(&mut store, batch.into_update(), None)
+    }
+
+    fn apply_single_client_batch_fast(store: &mut DocStore, mut batch: DecodedBatch) -> JwstCodecResult {
+        let own_client = store.client();
+        let before_own_clock = store.get_state(own_client);
+
+        let mut single_client_before: Option<(Client, Clock)> = None;
+        let mut result: JwstCodecResult = Ok(());
+        let mut handed_off = false;
+
+        if let Some((client, entries)) = batch.clients.pop() {
+            let before_clock = store.get_state(client);
+            single_client_before = Some((client, before_clock));
+            let mut local_state = before_clock;
+            let mut fallback_at: Option<usize> = None;
+
+            for (idx, entry) in entries.iter().enumerate() {
+                match *entry {
+                    BatchEntry::Skip { .. } => {}
+                    BatchEntry::Gc { id, len } => {
+                        let cid = core_id(id);
+                        match check_local_readiness(cid, false, local_state) {
+                            LocalStep::Skip => {}
+                            LocalStep::MissingLocal { .. } => {
+                                fallback_at = Some(idx);
+                                break;
+                            }
+                            LocalStep::Ready => match classify_ready_step(cid, len, local_state, None) {
+                                StructStep::Apply { offset, next_state } => {
+                                    let rem_len = len
+                                        .checked_sub(offset)
+                                        .filter(|&n| n > 0)
+                                        .ok_or_else(|| JwstCodecError::IncompleteDocument("zero-length struct".into()));
+                                    match rem_len.and_then(|rem_len| store.add_node(Node::new_gc(id + offset, rem_len)))
+                                    {
+                                        Ok(()) => {
+                                            local_state = local_state.max(next_state);
+                                        }
+                                        Err(err) => {
+                                            result = Err(err);
+                                            break;
+                                        }
+                                    }
+                                }
+                                StructStep::AlreadyApplied
+                                | StructStep::Skip
+                                | StructStep::MissingLocal { .. }
+                                | StructStep::MissingDep { .. } => {}
+                            },
+                        }
+                    }
+                    BatchEntry::Item(item_idx) => {
+                        let item_ref = batch.items[item_idx].as_ref().expect("batch item");
+                        let id = item_ref.id;
+                        let len = item_ref.len;
+                        let cid = core_id(id);
+                        match check_local_readiness(cid, false, local_state) {
+                            LocalStep::Skip => {}
+                            LocalStep::MissingLocal { .. } => {
+                                fallback_at = Some(idx);
+                                break;
+                            }
+                            LocalStep::Ready => {
+                                let parent_dep = match &item_ref.parent {
+                                    Some(WireParent::Item(parent_id)) => Some(*parent_id),
+                                    _ => None,
+                                };
+                                let missing = find_missing_dependency_in_store(
+                                    store,
+                                    id,
+                                    item_ref.origin_left_id,
+                                    item_ref.origin_right_id,
+                                    parent_dep,
+                                );
+                                match classify_ready_step(cid, len, local_state, missing) {
+                                    StructStep::MissingDep { .. } => {
+                                        fallback_at = Some(idx);
+                                        break;
+                                    }
+                                    StructStep::Apply { offset, next_state } => {
+                                        let wire = batch.items[item_idx].take().expect("batch item");
+                                        match store.integrate_wire_item(wire, offset) {
+                                            Ok(()) => {
+                                                local_state = local_state.max(next_state);
+                                            }
+                                            Err(err) => {
+                                                result = Err(err);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    StructStep::AlreadyApplied | StructStep::Skip | StructStep::MissingLocal { .. } => {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(start_idx) = fallback_at {
+                handed_off = true;
+                let mut remaining_update = Update::default();
+                let mut remaining_structs = VecDeque::with_capacity(entries.len() - start_idx);
+                for entry in entries.into_iter().skip(start_idx) {
+                    let wire = match entry {
+                        BatchEntry::Gc { id, len } => WireStruct::Gc { id, len },
+                        BatchEntry::Skip { id, len } => WireStruct::Skip { id, len },
+                        BatchEntry::Item(item_idx) => {
+                            WireStruct::Item(Box::new(batch.items[item_idx].take().expect("batch item")))
+                        }
+                    };
+                    remaining_structs.push_back(wire);
+                }
+                remaining_update.structs.insert(client, remaining_structs);
+                for (del_client, del_ranges) in batch.deletes.drain(..) {
+                    if !del_ranges.is_empty() {
+                        remaining_update
+                            .delete_set
+                            .clients
+                            .entry(del_client)
+                            .and_modify(|existing| existing.merge_from(&del_ranges))
+                            .or_insert(del_ranges);
+                    }
+                }
+                result = Self::integrate_update(store, remaining_update);
+            }
+        }
+
+        if result.is_ok() && !handed_off && !batch.deletes.is_empty() {
+            let mut pending: Option<Box<PendingUpdate>> = None;
+            for (del_client, mut deletes) in batch.deletes {
+                if deletes.is_empty() {
+                    continue;
+                }
+                if let Err((err, _)) = store.apply_client_deletes(del_client, &mut deletes, &mut pending) {
+                    result = Err(err);
+                    break;
+                }
+            }
+            if result.is_ok()
+                && let Some(p) = pending
+                && !p.delete_set.is_empty()
+            {
+                store.pending.replace(Update {
+                    structs: ClientMap::default(),
+                    delete_set: p.delete_set,
+                    pending: None,
+                });
+            }
+        }
+
+        if store.has_formatted_text {
+            let mut before_state = store.get_state_vector();
+            if let Some((client, before_clock)) = single_client_before {
+                if before_clock == 0 {
+                    before_state.remove(&client);
+                } else {
+                    before_state.insert(client, before_clock);
+                }
+            }
+            transaction::commit_remote_no_subscribers(store, &mut before_state);
+        } else {
+            let (touched_client, clock_advanced) = match single_client_before {
+                Some((client, before_clock)) if store.get_state(client) > before_clock => (Some(client), true),
+                _ => (None, false),
+            };
+            let own_client_advanced = store.get_state(own_client) != before_own_clock;
+            let gc = store.gc;
+            let touched: &[Client] = touched_client.as_slice();
+            transaction::apply_remote_fast_commit(store, gc, touched, clock_advanced, own_client_advanced);
+        }
+
+        result
     }
 
     /// Applies a remote update in a transaction of its own (not local, no
@@ -477,12 +687,101 @@ impl Doc {
     /// Applies a remote update in a transaction of its own with `origin`. See
     /// [Doc::apply_update] for what an error leaves in the document.
     pub fn apply_update_with_origin(&self, update: Update, origin: impl Into<Option<Origin>>) -> JwstCodecResult {
-        let store_ref = &self.store;
-        transact_mut_with(store_ref, origin.into(), false, |tx| {
-            // what the update itself declares, before pending structs join it
-            tx.incoming = Some(IncomingUpdate::of(&update));
-            Self::integrate_update(tx.store_mut(), update)
-        })
+        let origin = origin.into();
+        let mut store = match write_store(&self.store) {
+            Ok(store) => store,
+            Err(error) => {
+                if let Some(origin) = origin {
+                    after_unlock(move || drop(origin));
+                }
+                return Err(error);
+            }
+        };
+        if !store.collector.is_empty() {
+            drop(store);
+            if let Some(origin) = origin {
+                after_unlock(move || drop(origin));
+            }
+            return Err(JwstCodecError::OpenTransactionFrame);
+        }
+        Self::apply_update_with_origin_locked(&mut store, update, origin)
+    }
+
+    fn apply_update_with_origin_locked(
+        store: &mut DocStore,
+        update: Update,
+        origin: Option<Origin>,
+    ) -> JwstCodecResult {
+        struct DeferOrigin(Option<Origin>);
+        impl Drop for DeferOrigin {
+            fn drop(&mut self) {
+                if let Some(origin) = self.0.take() {
+                    after_unlock(move || drop(origin));
+                }
+            }
+        }
+        let origin = DeferOrigin(origin);
+
+        if !store.events.has_subscribers_fast() && store.history_hook.is_none() {
+            if store.pending.is_none() && update.pending.is_none() && !store.has_formatted_text {
+                let own_client = store.client();
+                let before_own_clock = store.get_state(own_client);
+                let mut touched_clients = Vec::with_capacity(update.structs.len());
+                let mut before_clocks = Vec::with_capacity(update.structs.len());
+                for &client in update.structs.keys() {
+                    touched_clients.push(client);
+                    before_clocks.push((client, store.get_state(client)));
+                }
+                let result = Self::integrate_update(store, update);
+                if store.has_formatted_text {
+                    let mut before_state = store.get_state_vector();
+                    for (client, before_clock) in before_clocks {
+                        if before_clock == 0 {
+                            before_state.remove(&client);
+                        } else {
+                            before_state.insert(client, before_clock);
+                        }
+                    }
+                    transaction::commit_remote_no_subscribers(store, &mut before_state);
+                } else {
+                    let clock_advanced = before_clocks
+                        .iter()
+                        .any(|&(client, before_clock)| store.get_state(client) > before_clock);
+                    let own_client_advanced = store.get_state(own_client) != before_own_clock;
+                    let gc = store.gc;
+                    transaction::apply_remote_fast_commit(
+                        store,
+                        gc,
+                        &touched_clients,
+                        clock_advanced,
+                        own_client_advanced,
+                    );
+                }
+                return result;
+            }
+            let mut before_state = store.get_state_vector();
+            let result = Self::integrate_update(store, update);
+            transaction::commit_remote_no_subscribers(store, &mut before_state);
+            return result;
+        }
+
+        let mut before_state = store.get_state_vector();
+        // what the update itself declares, before pending structs join it
+        let mut incoming = Some(IncomingUpdate::of(&update));
+        let result = Self::integrate_update(store, update);
+        let mut local = false;
+        let mut capture_history = true;
+        let _ = transaction::commit_store(
+            store,
+            &mut before_state,
+            &mut local,
+            &mut capture_history,
+            &origin.0,
+            &mut incoming,
+            None,
+            false,
+        );
+        result
     }
 
     /// Applies an update authored locally outside this document (for
@@ -594,14 +893,14 @@ impl Doc {
             store.pending.as_ref().is_some_and(|pending| {
                 // waiting structs whose dependencies arrived, or waiting
                 // deletions (also of a deletion-only update) whose targets did
-                pending
-                    .missing_state
-                    .iter()
-                    .any(|(client, clock)| *clock < store.get_state(*client))
-                    || pending.delete_set.iter().any(|(client, ranges)| {
-                        let state = store.get_state(*client);
-                        ranges.into_iter().any(|range| range.start < state)
-                    })
+                pending.pending.as_ref().is_some_and(|p| {
+                    p.missing_state
+                        .iter()
+                        .any(|(client, clock)| *clock < store.get_state(*client))
+                }) || pending.delete_set.iter().any(|(client, ranges)| {
+                    let state = store.get_state(*client);
+                    ranges.into_iter().any(|range| range.start < state)
+                })
             })
         };
         if unblocked {
@@ -759,46 +1058,46 @@ impl Doc {
                 return Err(error);
             }
 
-            for (client, range) in update.delete_set_iter(store.get_state_vector()) {
-                if let Err(error) = store.delete_range(client, range) {
-                    if retry {
-                        Self::keep_waiting(store, &error, update, before);
-                    }
-                    return Err(error);
+            if let Err((error, _, _)) = Self::apply_update_delete_set(store, &mut update) {
+                if retry {
+                    Self::keep_waiting(store, &error, update, before);
                 }
+                return Err(error);
             }
 
             if let Some(mut pending_update) = store.pending.take() {
-                if pending_update
-                    .missing_state
-                    .iter()
-                    .any(|(client, clock)| *clock < store.get_state(*client))
-                {
+                if pending_update.pending.as_ref().is_some_and(|p| {
+                    p.missing_state
+                        .iter()
+                        .any(|(client, clock)| *clock < store.get_state(*client))
+                }) {
                     // new update has been applied to the doc, need to
                     // re-integrate
                     retry = true;
                 }
 
-                for (client, range) in pending_update.delete_set_iter(store.get_state_vector()) {
-                    if let Err(error) = store.delete_range(client, range.clone()) {
-                        // what waited goes back, with the deletion when it
-                        // is to be tried again and with what of this update
-                        // waits
-                        if refused_for_room(&error) {
-                            pending_update.delete_set.add_range(client, range);
-                        }
-                        Update::merge_into(&mut update, [pending_update]);
-                        if !update.is_empty() {
-                            store.pending.replace(update);
-                        }
-                        return Err(error);
+                if let Err((error, client, range)) = Self::apply_update_delete_set(store, &mut pending_update) {
+                    // what waited goes back, with the deletion when it
+                    // is to be tried again and with what of this update
+                    // waits
+                    if refused_for_room(&error) {
+                        pending_update.delete_set.add_range(client, range);
                     }
+                    Update::merge_into(&mut update, [pending_update]);
+                    if !update.is_empty() {
+                        store.pending.replace(update);
+                    }
+                    return Err(error);
                 }
-                // The iterator moves unavailable deletion tails into
-                // pending_delete_set. Carry them into the next merge even if
-                // this update was unrelated; their target structs may arrive in
-                // a later batch.
-                pending_update.delete_set = std::mem::take(&mut pending_update.pending_delete_set);
+                // `apply_update_delete_set` moves unavailable deletion tails
+                // into `pending.delete_set`. Carry them into the next merge
+                // even if this update was unrelated; their target structs may
+                // arrive in a later batch.
+                if let Some(p) = pending_update.pending.as_mut() {
+                    pending_update.delete_set = std::mem::take(&mut p.delete_set);
+                } else {
+                    pending_update.delete_set.clear();
+                }
 
                 if update.is_pending_empty() {
                     update = pending_update;
@@ -835,6 +1134,44 @@ impl Doc {
             }
         }
 
+        Ok(())
+    }
+
+    /// Applies `update.delete_set` client-by-client with a monotonic timeline
+    /// cursor, avoiding per-range `StateVector` lookups and binary searches on
+    /// already-deleted ranges while preserving exact `pending` and refusal
+    /// semantics.
+    fn apply_update_delete_set(
+        store: &mut DocStore,
+        update: &mut Update,
+    ) -> Result<(), (JwstCodecError, Client, std::ops::Range<Clock>)> {
+        let len = update.delete_set.clients.len();
+        if len == 0 {
+            return Ok(());
+        }
+        if len == 1 {
+            let (&client, _) = update.delete_set.clients.iter().next().unwrap();
+            let mut deletes = update.delete_set.clients.remove(&client).unwrap();
+            if let Err((error, range)) = store.apply_client_deletes(client, &mut deletes, &mut update.pending) {
+                if !deletes.is_empty() {
+                    update.delete_set.clients.insert(client, deletes);
+                }
+                return Err((error, client, range));
+            }
+            return Ok(());
+        }
+        let clients: Vec<Client> = update.delete_set.clients.keys().copied().collect();
+        for client in clients {
+            let Some(mut deletes) = update.delete_set.clients.remove(&client) else {
+                continue;
+            };
+            if let Err((error, range)) = store.apply_client_deletes(client, &mut deletes, &mut update.pending) {
+                if !deletes.is_empty() {
+                    update.delete_set.clients.insert(client, deletes);
+                }
+                return Err((error, client, range));
+            }
+        }
         Ok(())
     }
 
@@ -1125,6 +1462,28 @@ impl IncomingUpdate {
     }
 }
 
+/// Checks cross-client dependencies of `id` directly against `store`, avoiding
+/// `StateVector` allocation on the single-client fast path.
+#[inline]
+fn find_missing_dependency_in_store(
+    store: &DocStore,
+    id: Id,
+    origin_left: Option<Id>,
+    origin_right: Option<Id>,
+    parent: Option<Id>,
+) -> Option<Client> {
+    for dependency in [origin_left, origin_right, parent] {
+        let held = match dependency {
+            Some(dep) if dep.client != id.client => store.get_state(dep.client),
+            _ => 0,
+        };
+        if let Some(client) = dep_missing(id.client, dependency.map(core_id), held) {
+            return Some(client);
+        }
+    }
+    None
+}
+
 /// What `update` needs beyond `state` (the document's integrated state) to
 /// take effect completely: for each client the integration's dependency
 /// check finds missing (run on a copy, without integrating), the clock the
@@ -1137,15 +1496,17 @@ fn missing_dependencies(update: &Update, state: StateVector) -> StateVector {
     }
     for _ in probe.delete_set_iter(reached) {}
     let mut missing = StateVector::default();
-    let clients = probe.missing_state.keys().chain(
-        probe
-            .pending_delete_set
-            .iter()
-            .filter(|(_, ranges)| !ranges.is_empty())
-            .map(|(client, _)| client),
-    );
-    for client in clients {
-        missing.insert(*client, state.get(client));
+    if let Some(pending) = &probe.pending {
+        let clients = pending.missing_state.keys().chain(
+            pending
+                .delete_set
+                .iter()
+                .filter(|(_, ranges)| !ranges.is_empty())
+                .map(|(client, _)| client),
+        );
+        for client in clients {
+            missing.insert(*client, state.get(client));
+        }
     }
     missing
 }

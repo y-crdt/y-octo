@@ -41,20 +41,20 @@ The default decoder accepts `Any` nesting up to 128 levels. For trusted inputs, 
 
 ## Performance
 
-| Tasks | automerge v0.12.0 (2026-09-16) | loro v1.19.1 (2026-11-24) | diamond-types v1.0.0 (2022-08-25) | y-octo v0.4.1 | yrs v0.28.2 (2026-11-19) | crdt(pion) v0.2.0 (`f66e02f`) |
+| Tasks | automerge v0.12.0 (2026-09-16) | loro v1.19.1 (2026-11-24) | diamond-types v1.0.0 (2022-08-25) | y-octo v0.4.3 | yrs v0.28.2 (2026-11-19) | crdt(pion) v0.2.1 (`4cd2899`) |
 | :---- | :---- | :---- | :---- | :---- | :---- | :---- |
-| automerge - apply | 2087.10 ± 1.91 ms | 48.92 ± 0.21 ms | 9.57 ± 0.04 ms | 98.39 ± 0.16 ms | 2438.34 ± 24.32 ms | 556.21 ± 2.54 ms |
-| automerge - decode time | 201.84 ± 1.86 ms | 90.64 ± 0.46 us | 1.53 ± 0.01 ms | 2.64 ± 0.00 ms | 2.42 ± 0.02 ms | 3.44 ± 0.04 ms |
-| automerge - encode time | 146.25 ± 0.44 us | 45.16 ± 0.13 us | 761.55 ± 4.69 us | 370.21 ± 0.69 us | 402.73 ± 3.38 us | 6.79 ± 0.39 ms |
-| concurrent list inserts | 113.36 ± 0.27 ms | 75.79 ± 1.56 ms | 35.43 ± 0.38 ms | 5.96 ± 0.02 ms | 7.57 ± 0.03 ms | 7.97 ± 0.10 ms |
-| list_random_insert_1k | 331.43 ± 0.63 ms | 5.22 ± 0.03 ms | 2.72 ± 0.06 ms | 1.37 ± 0.00 ms | 3.38 ± 0.06 ms | 1.78 ± 0.01 ms |
-| parallel applying automerge edits | 8413.91 ± 29.70 ms | 200.95 ± 1.36 ms | 88.47 ± 0.38 ms | 315.97 ± 0.51 ms | 6044.18 ± 83.54 ms | 1533.16 ± 27.67 ms |
-| text - append 50k | 144.56 ± 0.23 ms | 6.16 ± 0.02 ms | 1.19 ± 0.01 ms | 5.83 ± 0.05 ms | 13.57 ± 0.07 ms | 7.48 ± 0.11 ms |
-| text - backspace 50k | 97.65 ± 0.18 ms | 1006.59 ± 6.24 ms | 2.86 ± 0.01 ms | 26.44 ± 0.02 ms | 1774.49 ± 5.07 ms | 1020.77 ± 4.73 ms |
-| text - random edits 20k | 250.50 ± 0.35 ms | 6.13 ± 0.08 ms | 1.63 ± 0.01 ms | 14.54 ± 0.11 ms | 421.82 ± 2.64 ms | 30.05 ± 0.20 ms |
-| text - tombstone 50k | 320.08 ± 0.35 ms | 152.87 ± 0.87 ms | 3.33 ± 0.01 ms | 31.39 ± 0.08 ms | 2120.27 ± 30.28 ms | 1768.38 ± 132.89 ms |
+| automerge - apply | 2087.10 ± 1.91 ms | 48.92 ± 0.21 ms | 9.57 ± 0.04 ms | 32.33 ± 0.02 ms | 2438.34 ± 24.32 ms | 36.77 ± 0.23 ms |
+| automerge - decode time | 201.84 ± 1.86 ms | 90.64 ± 0.46 us | 1.53 ± 0.01 ms | 2.16 ± 0.00 ms | 2.42 ± 0.02 ms | 1.89 ± 0.01 ms |
+| automerge - encode time | 146.25 ± 0.44 us | 45.16 ± 0.13 us | 761.55 ± 4.69 us | 296.23 ± 0.85 us | 402.73 ± 3.38 us | 571.76 ± 5.65 us |
+| concurrent list inserts | 113.36 ± 0.27 ms | 75.79 ± 1.56 ms | 35.43 ± 0.38 ms | 4.30 ± 0.01 ms | 7.57 ± 0.03 ms | 4.92 ± 0.09 ms |
+| list_random_insert_1k | 331.43 ± 0.63 ms | 5.22 ± 0.03 ms | 2.72 ± 0.06 ms | 718.39 ± 2.47 us | 3.38 ± 0.06 ms | 727.25 ± 1.42 us |
+| parallel applying automerge edits | 8413.91 ± 29.70 ms | 200.95 ± 1.36 ms | 88.47 ± 0.38 ms | 148.27 ± 0.57 ms | 6044.18 ± 83.54 ms | 71.81 ± 0.48 ms |
+| text - append 50k | 144.56 ± 0.23 ms | 6.16 ± 0.02 ms | 1.19 ± 0.01 ms | 1.61 ± 0.00 ms | 13.57 ± 0.07 ms | 2.16 ± 0.02 ms |
+| text - backspace 50k | 97.65 ± 0.18 ms | 1006.59 ± 6.24 ms | 2.86 ± 0.01 ms | 3.22 ± 0.01 ms | 1774.49 ± 5.07 ms | 3.93 ± 0.01 ms |
+| text - random edits 20k | 250.50 ± 0.35 ms | 6.13 ± 0.08 ms | 1.63 ± 0.01 ms | 7.24 ± 0.06 ms | 421.82 ± 2.64 ms | 7.38 ± 0.21 ms |
+| text - tombstone 50k | 320.08 ± 0.35 ms | 152.87 ± 0.87 ms | 3.33 ± 0.01 ms | 23.26 ± 0.06 ms | 2120.27 ± 30.28 ms | 22.76 ± 0.21 ms |
 
-Measured on Apple M5 Max (macOS arm64) with rustc 1.96.0, pionc 0.1.0 (ABI pionc-v0.22), and `crdt-bench-native` revision `29c7c67`. Values show mean elapsed time ± standard error across 10 samples. The Rust adapters use Criterion. The Pion adapter uses a monotonic clock. y-octo and Pion use Update V1. Yrs uses Update V2.
+Measured on Apple M5 Max (macOS arm64) with rustc 1.96.0, pionc 0.1.0 (`12ade65`, ABI pionc-v0.26), and `crdt-bench-native` revision `29c7c67`. Values show mean elapsed time ± standard error across 10 samples. The Rust adapters use Criterion. The Pion adapter uses a monotonic clock. y-octo and Pion use Update V1. Yrs uses Update V2.
 
 The parallel workload applies the full Automerge trace to two replicas in random batches of 1–1000 local edits, synchronizes after each pair of batches, and verifies replica convergence. The four `text - *` workloads run deterministic pure-ASCII text editing patterns (sequential 50k appends, 50k single-char tail backspaces, 20k mixed cursor/random edits, and 50k half-deleted tombstone field + 10k random inserts) verified for identical final text across all six implementations.
 
