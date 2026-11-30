@@ -1352,6 +1352,21 @@ pub(crate) fn transact_mut_with_events<R>(
     result.map(|value| (value, primary.map(|e| *e), cleanup.map(|e| *e)))
 }
 
+/// Like [`transact_mut_with_events`], but preserves any committed `(primary,
+/// cleanup)` [`CommitEvent`]s even when `f` returns `Err` (for example after a
+/// partial remote integration commit before step-budget exhaustion).
+pub(crate) fn transact_mut_capturing_events<R>(
+    store_ref: &StoreRef,
+    origin: Option<Origin>,
+    local: bool,
+    f: impl FnOnce(&mut TransactionMut<'_>) -> JwstCodecResult<R>,
+) -> JwstCodecResult<(JwstCodecResult<R>, Option<CommitEvent>, Option<CommitEvent>)> {
+    let mut tx = TransactionMut::begin(store_ref, origin, local)?;
+    let result = f(&mut tx);
+    let (primary, cleanup) = tx.commit_with_origin(None, true);
+    Ok((result, primary.map(|e| *e), cleanup.map(|e| *e)))
+}
+
 /// Changed types reported like Yjs `addChangedTypeToTransaction`: only types
 /// that existed before the transaction and were not deleted by it.
 fn changed_types(

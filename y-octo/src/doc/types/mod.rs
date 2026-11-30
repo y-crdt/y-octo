@@ -28,7 +28,13 @@ use super::{
 };
 use crate::{Item, JwstCodecError, JwstCodecResult, sync::Arc};
 
-type TypeMap = HashMap<SmolStr, ItemRef>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct MapChain {
+    pub head: ItemRef,
+    pub tail: ItemRef,
+}
+
+type TypeMap = HashMap<SmolStr, MapChain>;
 
 /// Where a type is in its life, see [YType::carrier].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -215,19 +221,67 @@ impl YType {
 
     #[inline]
     pub fn map_get(&self, key: &str) -> Option<&ItemRef> {
-        self.map.as_ref()?.get(key)
+        self.map.as_ref()?.get(key).map(|chain| &chain.tail)
     }
 
-    pub fn map_set(&mut self, key: SmolStr, item: ItemRef) {
-        self.map.get_or_insert_default().insert(key, item);
+    #[inline]
+    pub fn map_head(&self, key: &str) -> ItemRef {
+        self.map.as_ref()?.get(key).and_then(|chain| chain.head)
+    }
+
+    pub fn map_set_tail(&mut self, key: SmolStr, item: ItemRef) {
+        let chain = self
+            .map
+            .get_or_insert_default()
+            .entry(key)
+            .or_insert(MapChain { head: item, tail: item });
+        chain.tail = item;
+    }
+
+    pub fn map_insert_link(&mut self, key: SmolStr, item: ItemRef, has_left: bool, has_right: bool) {
+        match (has_left, has_right) {
+            (false, false) => {
+                self.map
+                    .get_or_insert_default()
+                    .insert(key, MapChain { head: item, tail: item });
+            }
+            (false, true) => {
+                let chain = self
+                    .map
+                    .get_or_insert_default()
+                    .entry(key)
+                    .or_insert(MapChain { head: item, tail: item });
+                chain.head = item;
+            }
+            (true, false) => {
+                let chain = self
+                    .map
+                    .get_or_insert_default()
+                    .entry(key)
+                    .or_insert(MapChain { head: item, tail: item });
+                chain.tail = item;
+            }
+            (true, true) => {}
+        }
     }
 
     pub fn map_iter(&self) -> impl Iterator<Item = (&SmolStr, &ItemRef)> {
-        self.map.iter().flat_map(|map| map.iter())
+        self.map
+            .iter()
+            .flat_map(|map| map.iter().map(|(k, chain)| (k, &chain.tail)))
     }
 
     pub fn map_values(&self) -> impl Iterator<Item = &ItemRef> {
-        self.map.iter().flat_map(|map| map.values())
+        self.map.iter().flat_map(|map| map.values().map(|chain| &chain.tail))
+    }
+
+    pub(crate) fn map_chain_values(&self) -> Option<std::collections::hash_map::Values<'_, SmolStr, MapChain>> {
+        self.map.as_deref().map(HashMap::values)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn map_chains(&self) -> impl Iterator<Item = (&SmolStr, &MapChain)> {
+        self.map.iter().flat_map(|map| map.iter())
     }
 
     pub fn clear_map(&mut self) {

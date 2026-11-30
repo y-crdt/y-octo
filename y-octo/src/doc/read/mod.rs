@@ -20,6 +20,18 @@ pub(super) const INTEGRATION_STEPS_PER_STRUCT: usize = 32;
 pub(super) const MIN_INTEGRATION_STEPS: usize = 256;
 pub(super) const SLOT_SHIFTS_PER_STEP: usize = 256;
 
+/// Shared integration step budget derived from `max_structs`, used by both
+/// read-only [`ReadDoc`] resolution and writable [`crate::Doc`] remote update
+/// integration.
+pub(crate) const fn integration_steps_for_max_structs(max_structs: usize) -> usize {
+    let scaled = max_structs.saturating_mul(INTEGRATION_STEPS_PER_STRUCT);
+    if scaled < MIN_INTEGRATION_STEPS {
+        MIN_INTEGRATION_STEPS
+    } else {
+        scaled
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Span {
     start: u32,

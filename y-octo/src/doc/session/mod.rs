@@ -288,6 +288,7 @@ pub struct DocSession<M: Clone + Send + Sync + 'static = Vec<u8>> {
     tracked_origin: Origin,
     untracked_origin: Origin,
     named_origins: HashMap<SmolStr, Origin>,
+    unclaimed_commits: Vec<SessionCommit<M>>,
     _meta: std::marker::PhantomData<fn() -> M>,
 }
 
@@ -318,6 +319,32 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
         Ok(Self::from_fresh_doc(doc, config))
     }
 
+    /// Creates a new session populated from a V1 binary update using an
+    /// explicit remote integration step budget (for example `usize::MAX` when
+    /// opening a trusted heavy local document).
+    pub fn from_update_v1_with_max_remote_integration_steps(
+        update: &[u8],
+        options: DocOptions,
+        config: SessionConfig,
+        max_steps: usize,
+    ) -> JwstCodecResult<Self> {
+        let mut doc = Doc::with_options(options).with_max_remote_integration_steps(max_steps);
+        doc.apply_update_from_binary_v1(update)?;
+        Ok(Self::from_fresh_doc(doc, config))
+    }
+
+    /// Creates a new session populated from a V1 binary update under explicit
+    /// [`ReadLimits`] for both wire decoding and remote integration steps.
+    pub fn from_update_v1_with_limits(
+        update: &[u8],
+        options: DocOptions,
+        config: SessionConfig,
+        limits: &ReadLimits,
+    ) -> Result<Self, ReadError> {
+        let doc = Doc::try_from_binary_v1_with_options_and_limits(update, options, limits)?;
+        Ok(Self::from_fresh_doc(doc, config))
+    }
+
     fn from_fresh_doc(doc: Doc, config: SessionConfig) -> Self {
         let now = StdArc::new(AtomicU64::new(0));
         let tracked_origin = Origin::new(SessionTrackedOrigin);
@@ -331,6 +358,7 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
             tracked_origin,
             untracked_origin,
             named_origins: HashMap::new(),
+            unclaimed_commits: Vec::new(),
             _meta: std::marker::PhantomData,
         };
         if let SessionUndoConfig::Global { capture_timeout_ms } = config.undo {
@@ -950,25 +978,93 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
     /// - `[remote_commit, cleanup_commit]` when the remote update triggered a
     ///   local [`SessionOriginKind::FormattingCleanup`] commit (`is_local:
     ///   true`) that the host should broadcast to peers.
+    ///
+    /// If integration fails partway through (for example on remote step budget
+    /// exhaustion), any already-committed `RemoteSync` / `FormattingCleanup`
+    /// commits are retained inside the session. Call
+    /// [`DocSession::drain_unclaimed_commits`] immediately after an error to
+    /// broadcast them, or let the next successful `apply_update_v1*` call
+    /// prepend them in strict revision order.
     pub fn apply_update_v1(&mut self, bytes: &[u8]) -> JwstCodecResult<Vec<SessionCommit<M>>> {
         if self.active_tx.is_some() {
             return Err(JwstCodecError::OpenTransactionFrame);
         }
         let mut decoder = RawDecoder::new(bytes);
         let update = Update::read(&mut decoder)?;
+        let step_budget = self.doc_ref().max_remote_integration_steps();
+        self.apply_decoded_update_with_budget(update, step_budget)
+    }
+
+    /// Decodes and applies a remote V1 update under explicit [`ReadLimits`]
+    /// for both wire decoding and remote integration steps.
+    ///
+    /// Partial-commit preservation matches [`DocSession::apply_update_v1`]:
+    /// call [`DocSession::drain_unclaimed_commits`] after an error, or let the
+    /// next successful `apply_update_v1*` call deliver them first in revision
+    /// order.
+    pub fn apply_update_v1_with_limits(
+        &mut self,
+        bytes: &[u8],
+        limits: &ReadLimits,
+    ) -> Result<Vec<SessionCommit<M>>, ReadError> {
+        if self.active_tx.is_some() {
+            return Err(ReadError::InvalidUpdate(JwstCodecError::OpenTransactionFrame));
+        }
+        let update = Update::decode_v1_with_limits(bytes, limits)?;
+        let step_budget = read::integration_steps_for_max_structs(limits.max_structs);
+        self.apply_decoded_update_with_budget(update, step_budget)
+            .map_err(|err| {
+                if refused_for_step_budget(&err) {
+                    ReadError::ResourceLimit("integration steps")
+                } else {
+                    ReadError::InvalidUpdate(err)
+                }
+            })
+    }
+
+    fn apply_decoded_update_with_budget(
+        &mut self,
+        update: Update,
+        step_budget: usize,
+    ) -> JwstCodecResult<Vec<SessionCommit<M>>> {
         let store_ref = &self.doc_ref().store;
-        let (_, primary, cleanup) = transaction::transact_mut_with_events(store_ref, None, false, |tx| {
+        let (result, primary, cleanup) = transaction::transact_mut_capturing_events(store_ref, None, false, |tx| {
             tx.incoming = Some(IncomingUpdate::of(&update));
-            Doc::integrate_update(tx.store_mut(), update)
+            let store = tx.store_mut();
+            let mut store = RemoteStepGuard::enter(store, step_budget);
+            Doc::integrate_update(&mut store, update)
         })?;
-        let mut commits = Vec::with_capacity(usize::from(primary.is_some()) + usize::from(cleanup.is_some()));
         if let Some(ev) = primary {
-            commits.push(self.build_commit_unlocked(ev, None));
+            let commit = self.build_commit_unlocked(ev, None);
+            self.unclaimed_commits.push(commit);
         }
         if let Some(cleanup_ev) = cleanup {
-            commits.push(self.build_commit_unlocked(cleanup_ev, None));
+            let commit = self.build_commit_unlocked(cleanup_ev, None);
+            self.unclaimed_commits.push(commit);
         }
-        Ok(commits)
+        result?;
+        Ok(std::mem::take(&mut self.unclaimed_commits))
+    }
+
+    /// Drains any [`SessionCommit`]s produced by a partially committed remote
+    /// update that returned `Err` (such as `RemoteSync` and
+    /// `FormattingCleanup` commits). Calling this returns them in strict
+    /// revision order and clears the internal buffer so later successful
+    /// `apply_update_v1*` calls do not deliver duplicates.
+    pub fn drain_unclaimed_commits(&mut self) -> Vec<SessionCommit<M>> {
+        std::mem::take(&mut self.unclaimed_commits)
+    }
+
+    /// Returns the configured remote update integration step budget for this
+    /// session's underlying [`Doc`].
+    pub fn max_remote_integration_steps(&self) -> usize {
+        self.doc_ref().max_remote_integration_steps()
+    }
+
+    /// Updates the remote update integration step budget for this session's
+    /// underlying [`Doc`] without dismantling undo history.
+    pub fn set_max_remote_integration_steps(&mut self, max_steps: usize) {
+        self.doc_mut().set_max_remote_integration_steps(max_steps);
     }
 
     pub fn encode_state_vector_v1(&self) -> JwstCodecResult<Vec<u8>> {

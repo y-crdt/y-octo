@@ -44,14 +44,245 @@ impl<'a> CrdtRead<RawDecoder<'a>> for Update {
     }
 }
 
+#[inline]
+pub(crate) fn decode_limits_from_read_limits(limits: &ReadLimits) -> decoder::DecodeLimits {
+    decoder::DecodeLimits {
+        max_structs: limits.max_structs,
+        max_clients: limits.max_clients,
+        max_collection_entries: limits.max_collection_entries,
+        max_any_depth: limits.max_any_depth.min(Any::MAX_CONFIGURABLE_DEPTH),
+        max_content_bytes: limits.max_content_bytes,
+    }
+}
+
+#[inline]
+fn map_decoder_error_to_read_error(error: decoder::Error) -> ReadError {
+    match error {
+        decoder::Error::Codec(error) => ReadError::InvalidUpdate(error),
+        decoder::Error::Resource(name) => ReadError::ResourceLimit(name),
+    }
+}
+
+#[inline]
+fn skip_varint(input: &[u8], mut cur: usize) -> usize {
+    while cur < input.len() && input[cur] >= 0x80 {
+        cur += 1;
+    }
+    (cur + 1).min(input.len())
+}
+
+pub(crate) struct MergeDecodeUsage {
+    pub(crate) max_clients: usize,
+    pub(crate) structs: usize,
+    pub(crate) entries: usize,
+    pub(crate) content_bytes: usize,
+    pub(crate) struct_clients: HashSet<Client>,
+    pub(crate) delete_clients: HashSet<Client>,
+}
+
+impl MergeDecodeUsage {
+    pub(crate) fn new(max_clients: usize) -> Self {
+        Self {
+            max_clients,
+            structs: 0,
+            entries: 0,
+            content_bytes: 0,
+            struct_clients: HashSet::default(),
+            delete_clients: HashSet::default(),
+        }
+    }
+}
+
+/// Flat arena collecting raw decoded frames for
+/// [`crate::merge_updates_v1_with_limits`] without per-frame
+/// `HashMap`/`VecDeque` wrappers or premature intermediate merges.
+#[derive(Default)]
+pub(crate) struct RawMergeFrames {
+    pub(crate) structs: Vec<WireStruct>,
+    pub(crate) runs: Vec<(Client, Range<usize>)>,
+    pub(crate) deletes: Vec<(Client, Range<u64>)>,
+    pub(crate) frames: Vec<Range<usize>>,
+    pub(crate) skipped_zero_origins: Vec<Id>,
+}
+
+struct FrameSource {
+    run_idx: usize,
+    run_end: usize,
+    elem_idx: usize,
+    elem_end: usize,
+}
+
+impl FrameSource {
+    fn new(frame_runs: Range<usize>, runs: &[(Client, Range<usize>)], structs: &[WireStruct]) -> Option<Self> {
+        let mut src = Self {
+            run_idx: frame_runs.start,
+            run_end: frame_runs.end,
+            elem_idx: 0,
+            elem_end: 0,
+        };
+        if src.advance(runs, structs) { Some(src) } else { None }
+    }
+
+    #[inline]
+    fn advance(&mut self, runs: &[(Client, Range<usize>)], structs: &[WireStruct]) -> bool {
+        loop {
+            while self.elem_idx < self.elem_end {
+                let node = &structs[self.elem_idx];
+                if !node.is_skip() && node.len() > 0 {
+                    return true;
+                }
+                self.elem_idx += 1;
+            }
+            if self.run_idx >= self.run_end {
+                return false;
+            }
+            let range = &runs[self.run_idx].1;
+            self.run_idx += 1;
+            self.elem_idx = range.start;
+            self.elem_end = range.end;
+        }
+    }
+
+    #[inline]
+    fn peek<'a>(&self, structs: &'a [WireStruct]) -> Option<&'a WireStruct> {
+        (self.elem_idx < self.elem_end).then(|| &structs[self.elem_idx])
+    }
+
+    #[inline]
+    fn take(&mut self, runs: &[(Client, Range<usize>)], structs: &mut [WireStruct]) -> WireStruct {
+        let node = std::mem::replace(
+            &mut structs[self.elem_idx],
+            WireStruct::Skip {
+                id: Id::default(),
+                len: 0,
+            },
+        );
+        self.elem_idx += 1;
+        self.advance(runs, structs);
+        node
+    }
+}
+
+impl RawMergeFrames {
+    /// Merges all collected raw frames into `target.structs` in strict FIFO
+    /// frame order, matching [`Update::merge_into`] overlap, split, gap-`Skip`,
+    /// and contiguous-run semantics without intermediate `Update` wrappers.
+    pub(crate) fn merge_structs_into(mut self, target: &mut Update) {
+        let mut sources: BTreeMap<(Reverse<Client>, Clock), VecDeque<FrameSource>> = BTreeMap::new();
+        for frame_runs in self.frames {
+            if let Some(source) = FrameSource::new(frame_runs, &self.runs, &self.structs) {
+                let head = source.peek(&self.structs).unwrap();
+                sources
+                    .entry((Reverse(head.client()), head.clock()))
+                    .or_default()
+                    .push_back(source);
+            }
+        }
+
+        while let Some(mut entry) = sources.first_entry() {
+            let mut source = entry.get_mut().pop_front().unwrap();
+            if entry.get().is_empty() {
+                entry.remove();
+            }
+            'source: {
+                let mut node = source.take(&self.runs, &mut self.structs);
+                let client = node.client();
+                let merged = target.structs.entry(client).or_default();
+                if let Some(last) = merged.back() {
+                    let end = last.clock() + last.len();
+                    let mut covered = false;
+                    while node.clock() + node.len() <= end {
+                        covered = true;
+                        let Some(next) = source.peek(&self.structs) else {
+                            break 'source;
+                        };
+                        if next.client() != client || next.clock() > end {
+                            break 'source;
+                        }
+                        node = source.take(&self.runs, &mut self.structs);
+                    }
+                    if node.clock() > end {
+                        debug_assert!(!covered);
+                        merged.push_back(WireStruct::Skip {
+                            id: Id::new(client, end),
+                            len: node.clock() - end,
+                        });
+                    } else if node.clock() < end {
+                        let offset = end - node.clock();
+                        node = node.split_at(offset).unwrap().1;
+                    }
+                }
+                merged.push_back(node);
+                while source.peek(&self.structs).is_some_and(|next| {
+                    let last = merged.back().unwrap();
+                    next.client() == client && next.clock() == last.clock() + last.len()
+                }) {
+                    merged.push_back(source.take(&self.runs, &mut self.structs));
+                }
+            }
+            if let Some(head) = source.peek(&self.structs) {
+                sources
+                    .entry((Reverse(head.client()), head.clock()))
+                    .or_default()
+                    .push_front(source);
+            }
+        }
+    }
+}
+
 impl Update {
     fn read_with_max_any_depth(decoder: &mut RawDecoder<'_>, max_any_depth: usize) -> JwstCodecResult<Self> {
         let (update, _) = Self::read_with_max_any_depth_and_skipped_zeros(decoder, max_any_depth)?;
         Ok(update)
     }
 
+    /// Decodes a V1 binary update under explicit [`ReadLimits`].
+    ///
+    /// Resource limits are enforced incrementally while scanning the wire
+    /// stream and reported as [`ReadError::ResourceLimit`].
+    pub fn decode_v1_with_limits<T: AsRef<[u8]>>(buffer: T, limits: &ReadLimits) -> Result<Self, ReadError> {
+        let bytes = buffer.as_ref();
+        if bytes.len() > limits.max_input_bytes {
+            return Err(ReadError::ResourceLimit("input bytes"));
+        }
+        decoder::decode(
+            bytes,
+            OwnedUpdateSink::default(),
+            decode_limits_from_read_limits(limits),
+        )
+        .map_err(map_decoder_error_to_read_error)
+    }
+
     pub(crate) fn decode_v1_with_skipped_zero_origins<T: AsRef<[u8]>>(buffer: T) -> JwstCodecResult<(Self, Vec<Id>)> {
         Self::read_with_max_any_depth_and_skipped_zeros(&mut RawDecoder::new(buffer.as_ref()), Any::DEFAULT_MAX_DEPTH)
+    }
+
+    pub(crate) fn decode_v1_into_merge_arena_with_limits(
+        bytes: &[u8],
+        limits: &ReadLimits,
+        usage: &mut MergeDecodeUsage,
+        arena: &mut RawMergeFrames,
+    ) -> Result<(), ReadError> {
+        let frame_limits = decoder::DecodeLimits {
+            max_structs: limits.max_structs.saturating_sub(usage.structs),
+            max_clients: limits.max_clients,
+            max_collection_entries: limits.max_collection_entries.saturating_sub(usage.entries),
+            max_any_depth: limits.max_any_depth.min(Any::MAX_CONFIGURABLE_DEPTH),
+            max_content_bytes: limits.max_content_bytes.saturating_sub(usage.content_bytes),
+        };
+        let frame_run_start = arena.runs.len();
+        let sink = MergeUsageSink {
+            input: bytes,
+            cur_pos: skip_varint(bytes, 0),
+            inner: RawMergeSink {
+                arena,
+                frame_run_start,
+                cur_client: None,
+                builder: ContentBuilder::default(),
+            },
+            usage,
+        };
+        decoder::decode(bytes, sink, frame_limits).map_err(map_decoder_error_to_read_error)
     }
 
     pub(crate) fn decode_batch_v1(buffer: &[u8]) -> JwstCodecResult<DecodedBatch> {
@@ -63,6 +294,14 @@ impl Update {
             decoder::Error::Codec(error) => error,
             decoder::Error::Resource(name) => JwstCodecError::IncompleteDocument(format!("{name} exceeds limit")),
         })
+    }
+
+    pub(crate) fn decode_batch_v1_with_limits(buffer: &[u8], limits: &ReadLimits) -> Result<DecodedBatch, ReadError> {
+        if buffer.len() > limits.max_input_bytes {
+            return Err(ReadError::ResourceLimit("input bytes"));
+        }
+        decoder::decode(buffer, BatchSink::default(), decode_limits_from_read_limits(limits))
+            .map_err(map_decoder_error_to_read_error)
     }
 
     fn read_with_max_any_depth_and_skipped_zeros(
@@ -456,6 +695,279 @@ impl<'a> decoder::Sink<'a> for OwnedUpdateSink<'_> {
             self.update.structs.shrink_to_fit();
         }
         Ok(self.update)
+    }
+}
+
+struct RawMergeSink<'f> {
+    arena: &'f mut RawMergeFrames,
+    frame_run_start: usize,
+    cur_client: Option<(Client, usize)>,
+    builder: ContentBuilder,
+}
+
+impl RawMergeSink<'_> {
+    #[inline]
+    fn flush_cur_client(&mut self) {
+        if let Some((client, start)) = self.cur_client.take() {
+            let end = self.arena.structs.len();
+            if end > start {
+                self.arena.runs.push((client, start..end));
+            }
+        }
+    }
+}
+
+impl<'a> decoder::Sink<'a> for RawMergeSink<'_> {
+    type Output = ();
+    type Content = WireContent;
+    type Any = Any;
+
+    fn begin_client(&mut self, client: u64, _count: usize) -> decoder::Result<()> {
+        self.flush_cur_client();
+        self.cur_client = Some((client, self.arena.structs.len()));
+        Ok(())
+    }
+
+    fn gc(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.arena.structs.push(WireStruct::Gc { id, len });
+        Ok(())
+    }
+
+    fn skip(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.arena.structs.push(WireStruct::Skip { id, len });
+        Ok(())
+    }
+
+    fn item(&mut self, id: Id, len: u64, meta: decoder::ItemMeta<'a>, content: WireContent) -> decoder::Result<()> {
+        let parent = match meta.parent {
+            decoder::WireParent::Root(name) => Some(WireParent::Root(SmolStr::new(name.value))),
+            decoder::WireParent::Item(id) => Some(WireParent::Item(id)),
+            decoder::WireParent::Inherit => None,
+        };
+        let parent_sub = meta.parent_sub.map(|sub| SmolStr::new(sub.value));
+        let flags = content.wire_flags();
+        self.arena.structs.push(WireStruct::Item(Box::new(WireItem {
+            id,
+            len,
+            origin_left_id: meta.origin_left,
+            origin_right_id: meta.origin_right,
+            parent,
+            parent_sub,
+            content,
+            flags,
+        })));
+        Ok(())
+    }
+
+    fn content_atom(&mut self, atom: decoder::ContentAtom<'a>) -> decoder::Result<WireContent> {
+        self.builder.content_atom(atom)
+    }
+
+    fn json_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.builder.json_start(count)
+    }
+
+    fn json_value(&mut self, value: decoder::WireStr<'a>) -> decoder::Result<()> {
+        self.builder.json_value(value)
+    }
+
+    fn json_finish(&mut self) -> decoder::Result<WireContent> {
+        self.builder.json_finish()
+    }
+
+    fn any_content_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.builder.any_content_start(count)
+    }
+
+    fn any_content_value(&mut self, value: Any) -> decoder::Result<()> {
+        self.builder.any_content_value(value)
+    }
+
+    fn any_content_finish(&mut self) -> decoder::Result<WireContent> {
+        self.builder.any_content_finish()
+    }
+
+    fn doc_content(&mut self, guid: decoder::WireStr<'a>, options: Any) -> decoder::Result<WireContent> {
+        self.builder.doc_content(guid, options)
+    }
+
+    fn any_start(&mut self) -> decoder::Result<()> {
+        self.builder.any_start()
+    }
+
+    fn any_event(&mut self, event: decoder::AnyEvent<'a>) -> decoder::Result<()> {
+        self.builder.any_event(event)
+    }
+
+    fn any_finish(&mut self, _range: Range<usize>) -> decoder::Result<Any> {
+        self.builder.any_finish()
+    }
+
+    fn delete_range(&mut self, client: u64, range: Range<u64>) -> decoder::Result<()> {
+        self.arena.deletes.push((client, range));
+        Ok(())
+    }
+
+    fn skipped_zero_origin(&mut self, origin_left: Id) {
+        self.arena.skipped_zero_origins.push(origin_left);
+    }
+
+    fn finish(mut self) -> decoder::Result<()> {
+        self.flush_cur_client();
+        let frame_run_end = self.arena.runs.len();
+        if frame_run_end > self.frame_run_start {
+            if frame_run_end - self.frame_run_start > 1 {
+                self.arena.runs[self.frame_run_start..frame_run_end].sort_by(|(left, _), (right, _)| right.cmp(left));
+            }
+            self.arena.frames.push(self.frame_run_start..frame_run_end);
+        }
+        Ok(())
+    }
+}
+
+struct MergeUsageSink<'a, 'u, 'f> {
+    input: &'a [u8],
+    cur_pos: usize,
+    inner: RawMergeSink<'f>,
+    usage: &'u mut MergeDecodeUsage,
+}
+
+impl<'a> decoder::Sink<'a> for MergeUsageSink<'a, '_, '_> {
+    type Output = ();
+    type Content = WireContent;
+    type Any = Any;
+
+    fn begin_client(&mut self, client: u64, count: usize) -> decoder::Result<()> {
+        self.cur_pos = skip_varint(
+            self.input,
+            skip_varint(self.input, skip_varint(self.input, self.cur_pos)),
+        );
+        self.usage.struct_clients.insert(client);
+        if self.usage.struct_clients.len() > self.usage.max_clients {
+            return Err(decoder::Error::Resource("clients"));
+        }
+        self.usage.structs = self.usage.structs.saturating_add(count);
+        self.usage.entries = self.usage.entries.saturating_add(count);
+        self.inner.begin_client(client, count)
+    }
+
+    fn gc(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.cur_pos = skip_varint(self.input, self.cur_pos.saturating_add(1));
+        self.inner.gc(id, len)
+    }
+
+    fn skip(&mut self, id: Id, len: u64) -> decoder::Result<()> {
+        self.cur_pos = skip_varint(self.input, self.cur_pos.saturating_add(1));
+        self.inner.skip(id, len)
+    }
+
+    fn item(&mut self, id: Id, len: u64, meta: decoder::ItemMeta<'a>, content: WireContent) -> decoder::Result<()> {
+        debug_assert_eq!(self.cur_pos, meta.raw_range.start);
+        let content_start = if let Some(sub) = &meta.parent_sub {
+            sub.range.end
+        } else if let decoder::WireParent::Root(root) = &meta.parent {
+            root.range.end
+        } else {
+            let mut cur = meta.raw_range.start.saturating_add(1);
+            if meta.origin_left.is_some() {
+                cur = skip_varint(self.input, cur);
+                cur = skip_varint(self.input, cur);
+            }
+            if meta.origin_right.is_some() {
+                cur = skip_varint(self.input, cur);
+                cur = skip_varint(self.input, cur);
+            }
+            if matches!(meta.parent, decoder::WireParent::Item(_)) {
+                cur = skip_varint(self.input, cur);
+                cur = skip_varint(self.input, cur);
+                cur = skip_varint(self.input, cur);
+            }
+            cur
+        };
+        self.usage.content_bytes = self
+            .usage
+            .content_bytes
+            .saturating_add(meta.raw_range.end.saturating_sub(content_start));
+        self.cur_pos = meta.raw_range.end;
+        self.inner.item(id, len, meta, content)
+    }
+
+    fn content_atom(&mut self, atom: decoder::ContentAtom<'a>) -> decoder::Result<WireContent> {
+        self.inner.content_atom(atom)
+    }
+
+    fn json_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.usage.entries = self.usage.entries.saturating_add(count);
+        self.inner.json_start(count)
+    }
+
+    fn json_value(&mut self, value: decoder::WireStr<'a>) -> decoder::Result<()> {
+        self.inner.json_value(value)
+    }
+
+    fn json_finish(&mut self) -> decoder::Result<WireContent> {
+        self.inner.json_finish()
+    }
+
+    fn any_content_start(&mut self, count: usize) -> decoder::Result<()> {
+        self.usage.entries = self.usage.entries.saturating_add(count);
+        self.inner.any_content_start(count)
+    }
+
+    fn any_content_value(&mut self, value: Any) -> decoder::Result<()> {
+        self.inner.any_content_value(value)
+    }
+
+    fn any_content_finish(&mut self) -> decoder::Result<WireContent> {
+        self.inner.any_content_finish()
+    }
+
+    fn doc_content(&mut self, guid: decoder::WireStr<'a>, options: Any) -> decoder::Result<WireContent> {
+        self.inner.doc_content(guid, options)
+    }
+
+    fn any_start(&mut self) -> decoder::Result<()> {
+        self.inner.any_start()
+    }
+
+    fn any_event(&mut self, event: decoder::AnyEvent<'a>) -> decoder::Result<()> {
+        if let decoder::AnyEvent::BeginObject(count) | decoder::AnyEvent::BeginArray(count) = &event {
+            self.usage.entries = self.usage.entries.saturating_add(*count);
+        }
+        self.inner.any_event(event)
+    }
+
+    fn any_finish(&mut self, range: Range<usize>) -> decoder::Result<Any> {
+        self.inner.any_finish(range)
+    }
+
+    fn begin_delete_client(&mut self, client: u64, count: usize) -> decoder::Result<()> {
+        self.usage.delete_clients.insert(client);
+        if self.usage.delete_clients.len() > self.usage.max_clients {
+            return Err(decoder::Error::Resource("delete clients"));
+        }
+        self.usage.entries = self.usage.entries.saturating_add(count);
+        self.inner.begin_delete_client(client, count)
+    }
+
+    fn delete_range(&mut self, client: u64, range: Range<u64>) -> decoder::Result<()> {
+        self.inner.delete_range(client, range)
+    }
+
+    fn skipped_zero_origin(&mut self, origin_left: Id) {
+        let after_info = self.cur_pos.saturating_add(1);
+        let content_start = skip_varint(self.input, skip_varint(self.input, after_info));
+        let content_end = skip_varint(self.input, content_start);
+        self.usage.content_bytes = self
+            .usage
+            .content_bytes
+            .saturating_add(content_end.saturating_sub(content_start));
+        self.cur_pos = content_end;
+        self.inner.skipped_zero_origin(origin_left);
+    }
+
+    fn finish(self) -> decoder::Result<()> {
+        self.inner.finish()
     }
 }
 
@@ -1005,7 +1517,9 @@ impl<'a> UpdateIterator<'a> {
             } else {
                 pending_structs.insert(client, [s].into());
             }
-            self.client_ids.retain(|&c| c != client);
+            if self.cur_client_id == Some(client) {
+                self.cur_client_id = self.client_ids.pop();
+            }
         }
     }
 
@@ -1044,6 +1558,13 @@ impl<'a> UpdateIterator<'a> {
         for wire in self.stack.drain(..).rev() {
             self.update.structs.entry(wire.client()).or_default().push_front(wire);
         }
+    }
+
+    /// Puts `wire` back ahead of everything currently waiting in `self.stack`
+    /// and returns the whole stack to the front of each client's queue.
+    pub(crate) fn give_back_one(&mut self, wire: WireStruct) {
+        self.stack.push(wire);
+        self.give_back();
     }
 }
 

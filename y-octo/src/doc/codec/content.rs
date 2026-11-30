@@ -194,6 +194,7 @@ impl Content {
         matches!(self, Self::String { .. } | Self::Any { .. } | Self::Json { .. })
     }
 
+    #[cfg(test)]
     pub fn split(&self, diff: u64) -> JwstCodecResult<(Self, Self)> {
         match self {
             Self::String(str) => Ok((
@@ -223,16 +224,12 @@ impl Content {
         match self {
             Self::String(str) => Ok(Self::String(utf16_split_in_place(str, diff))),
             Self::Json(vec) => {
-                let right =
-                    vec.split_off(usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?);
-                vec.shrink_to_fit();
-                Ok(Self::Json(right))
+                let off = usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?;
+                Ok(Self::Json(vec_split_in_place(vec, off)))
             }
             Self::Any(vec) => {
-                let right =
-                    vec.split_off(usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?);
-                vec.shrink_to_fit();
-                Ok(Self::Any(right))
+                let off = usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?;
+                Ok(Self::Any(vec_split_in_place(vec, off)))
             }
             Self::Deleted(len) => {
                 let right = *len - diff;
@@ -247,6 +244,69 @@ impl Content {
         match self {
             Self::String(str) => Ok(Self::String(utf16_split_in_place_with_len(str, total_len, diff))),
             _ => self.split_in_place(diff),
+        }
+    }
+
+    /// O(1) estimate of remote integration steps proportional to the memory
+    /// movement and UTF-16 scanning performed by splitting `self` at `diff`.
+    ///
+    /// It follows the split helpers in `common::algorithm`: the smaller side is
+    /// copied into a new buffer; when that side is the left one, the right
+    /// side also moves to the front of the old buffer, and the side left in
+    /// the old buffer moves into a buffer of its exact length when it holds
+    /// more than twice its capacity. Measured on x86_64 Linux with both the
+    /// default glibc allocator and mimalloc, the default 64M step budget then
+    /// cuts off split-heavy updates within the same ~2-10s as conflict scans.
+    pub(crate) fn split_work_steps(&self, total_len: u64, diff: u64) -> usize {
+        // units moved by splitting `len` units held in `capacity` at `off`
+        fn moved(len: usize, capacity: usize, off: usize, min_capacity: usize) -> usize {
+            let (copied, kept) = if off <= len / 2 {
+                // copy the left side out, move the right side to the front
+                (len, len - off)
+            } else {
+                (len - off, off)
+            };
+            let shrink = if capacity > kept.saturating_mul(2).max(min_capacity) {
+                kept
+            } else {
+                0
+            };
+            copied.saturating_add(shrink)
+        }
+        match self {
+            Self::String(s) => {
+                if total_len == s.len() as u64 {
+                    let off = usize::try_from(diff).unwrap_or(s.len()).min(s.len());
+                    moved(s.len(), s.capacity(), off, 64) / 1024
+                } else {
+                    let scan_units = usize::try_from(diff.min(total_len.saturating_sub(diff))).unwrap_or(s.len());
+                    let est_moved_bytes = if diff > total_len / 2 {
+                        let right = usize::try_from(total_len.saturating_sub(diff))
+                            .unwrap_or(s.len())
+                            .saturating_mul(4)
+                            .min(s.len());
+                        let shrink = if s.capacity() > s.len() { s.len() / 2 } else { 0 };
+                        right.saturating_add(shrink)
+                    } else {
+                        let shrink = if s.capacity() > s.len().saturating_mul(2) {
+                            s.len() / 2
+                        } else {
+                            0
+                        };
+                        s.len().saturating_add(shrink)
+                    };
+                    (scan_units / 512).saturating_add(est_moved_bytes / 1024)
+                }
+            }
+            Self::Any(vec) => {
+                let off = usize::try_from(diff).unwrap_or(vec.len()).min(vec.len());
+                moved(vec.len(), vec.capacity(), off, 16) / 32
+            }
+            Self::Json(vec) => {
+                let off = usize::try_from(diff).unwrap_or(vec.len()).min(vec.len());
+                moved(vec.len(), vec.capacity(), off, 16) / 32
+            }
+            _ => 0,
         }
     }
 }
@@ -388,6 +448,67 @@ mod tests {
     use proptest::{collection::vec, prelude::*};
 
     use super::*;
+
+    #[test]
+    fn split_in_place_near_either_end_keeps_the_long_side_compact() {
+        let n: usize = if cfg!(miri) { 200 } else { 1 << 15 };
+        for at in [1, n - 2] {
+            let any: Vec<Any> = (0..n).map(|i| Any::Integer(i as i32)).collect();
+            let json: Vec<Option<String>> = (0..n).map(|i| Some(i.to_string())).collect();
+            let cases = [
+                (
+                    Content::Any(any.clone()),
+                    Content::Any(any[..at].to_vec()),
+                    Content::Any(any[at..].to_vec()),
+                ),
+                (
+                    Content::Json(json.clone()),
+                    Content::Json(json[..at].to_vec()),
+                    Content::Json(json[at..].to_vec()),
+                ),
+            ];
+            for (mut left, want_left, want_right) in cases {
+                let steps = left.split_work_steps(n as u64, at as u64);
+                let right = left.split_in_place(at as u64).unwrap();
+                assert_eq!((&left, &right), (&want_left, &want_right), "at={at}");
+                let (short, long) = if at == 1 { (&left, &right) } else { (&right, &left) };
+                let caps = |c: &Content| match c {
+                    Content::Any(v) => (v.len(), v.capacity()),
+                    Content::Json(v) => (v.len(), v.capacity()),
+                    _ => unreachable!(),
+                };
+                let (short_len, short_cap) = caps(short);
+                let (long_len, long_cap) = caps(long);
+                assert_eq!(short_cap, short_len, "at={at}");
+                assert!(long_cap <= long_len.saturating_mul(2).max(16), "at={at}");
+                // a cut at the front moves the whole run once, one at the back
+                // only the cut-off part
+                if at == 1 {
+                    assert_eq!(steps, n / 32);
+                } else {
+                    assert_eq!(steps, 0);
+                }
+            }
+        }
+
+        // a surrogate pair cut near either end of a long string
+        let a = "a".repeat(n);
+        for (s, offset) in [(format!("😀{a}"), 1u64), (format!("{a}😀b"), n as u64 + 1)] {
+            let total = s.encode_utf16().count() as u64;
+            let mut left = Content::String(s.clone());
+            let right = left.split_in_place_with_len(total, offset).unwrap();
+            let (Content::String(left), Content::String(right)) = (left, right) else {
+                unreachable!()
+            };
+            assert_eq!(left.encode_utf16().count() as u64, offset);
+            assert_eq!(right.encode_utf16().count() as u64, total - offset);
+            assert_eq!(left, utf16_slice(&s, 0, offset));
+            assert_eq!(right, utf16_slice(&s, offset, u64::MAX));
+            let (short, long) = if offset == 1 { (&left, &right) } else { (&right, &left) };
+            assert!(short.capacity() <= short.len() + 3);
+            assert!(long.capacity() <= long.len().saturating_mul(2).max(64));
+        }
+    }
 
     fn content_round_trip(types: &mut TypeArena, content: &Content) -> JwstCodecResult {
         if content.clock_len() == 0 {

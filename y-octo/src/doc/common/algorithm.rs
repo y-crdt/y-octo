@@ -7,7 +7,7 @@ use y_octo_core::{
     yata_store::{ConflictDecision, IdCore, ScanStep, decide_conflict_step, decide_owner_step},
 };
 
-use super::{Id, StateVector, TOO_MANY_CANDIDATES};
+use super::{Id, StateVector, TOO_MANY_CANDIDATES, too_many_integration_steps};
 use crate::{JwstCodecError, JwstCodecResult};
 
 pub(crate) fn find_clock_segment(
@@ -113,26 +113,126 @@ pub(crate) fn utf16_tail(value: &str, total_utf16_len: u64, offset: u64) -> Cow<
     }
 }
 
+/// Split `vec` in place at `at`, leaving the left half in `vec` and returning
+/// the right half.
+///
+/// Only the smaller side is copied into a fresh allocation, so the original
+/// buffer stays with the larger side. When that leaves the larger side holding
+/// more than twice the capacity it needs, it moves into a fresh buffer of its
+/// exact length instead of calling `shrink_to_fit`: `shrink_to_fit` reallocates
+/// in place, and glibc answers a shrink of a `mmap`ed block (over its 128 KiB
+/// threshold) with `mremap`, which keeps each shrunk half as a separate
+/// mapping. Splitting a long run one unit at a time would then leave one 4 KiB
+/// mapping per unit (16 413 mappings and minutes of page faults for a 1.2 MB
+/// string). A fresh buffer under the threshold comes from the heap and the old
+/// mapping is unmapped; the capacity at least halves each time it moves, so a
+/// run split down unit by unit moves at most `log2(len)` times.
+///
+/// Panics if `at > vec.len()`, like `Vec::split_off`.
+pub(crate) fn vec_split_in_place<T>(vec: &mut Vec<T>, at: usize) -> Vec<T> {
+    assert!(at <= vec.len(), "split index {at} out of range {}", vec.len());
+    if at == 0 {
+        return std::mem::take(vec);
+    }
+    if at == vec.len() {
+        return Vec::new();
+    }
+    if at <= vec.len() / 2 {
+        let mut right = std::mem::take(vec);
+        let left: Vec<T> = right.drain(..at).collect();
+        shrink_vec_into_new(&mut right);
+        *vec = left;
+        right
+    } else {
+        let right = vec.split_off(at);
+        shrink_vec_into_new(vec);
+        right
+    }
+}
+
+fn shrink_vec_into_new<T>(vec: &mut Vec<T>) {
+    if vec.capacity() > vec.len().saturating_mul(2).max(16) {
+        let mut shrunk = Vec::with_capacity(vec.len());
+        shrunk.append(vec);
+        *vec = shrunk;
+    }
+}
+
+/// Move `value` into a buffer of its exact length when it holds more than
+/// twice the capacity it needs (see [`vec_split_in_place`] for why not
+/// `shrink_to_fit`).
+pub(crate) fn shrink_string_into_new(value: &mut String) {
+    if value.capacity() > value.len().saturating_mul(2).max(64) {
+        let mut shrunk = String::with_capacity(value.len());
+        shrunk.push_str(value);
+        *value = shrunk;
+    }
+}
+
+/// Split `value` at the char boundary `byte_idx`, leaving the left half in
+/// `value` and returning the right half, copying only the smaller side (see
+/// [`vec_split_in_place`] for why the larger side moves rather than shrinks).
+fn str_split_at_byte_in_place(value: &mut String, byte_idx: usize) -> String {
+    if byte_idx == 0 {
+        return std::mem::take(value);
+    }
+    if byte_idx >= value.len() {
+        return String::new();
+    }
+    if byte_idx <= value.len() / 2 {
+        let mut right = std::mem::take(value);
+        let mut left = String::with_capacity(byte_idx);
+        left.push_str(&right[..byte_idx]);
+        right.replace_range(..byte_idx, "");
+        shrink_string_into_new(&mut right);
+        *value = left;
+        right
+    } else {
+        let right = value.split_off(byte_idx);
+        shrink_string_into_new(value);
+        right
+    }
+}
+
+/// Split `value` inside the 4-byte char at `start..end` whose UTF-16
+/// surrogate pair the split separates, replacing each retained half with
+/// `U+FFFD` like Yjs, and copying only the smaller side.
+fn str_split_surrogate_in_place(value: &mut String, start: usize, end: usize) -> String {
+    debug_assert_eq!(end - start, 4);
+    if start <= value.len() - end {
+        let mut right = std::mem::take(value);
+        let mut left = String::with_capacity(start + '\u{FFFD}'.len_utf8());
+        left.push_str(&right[..start]);
+        left.push('\u{FFFD}');
+        // `..end` is 4 bytes longer than `start` and U+FFFD takes 3: the
+        // string only gets shorter, so this never reallocates
+        right.replace_range(..end, "\u{FFFD}");
+        shrink_string_into_new(&mut right);
+        *value = left;
+        right
+    } else {
+        let tail = &value[end..];
+        let mut right = String::with_capacity('\u{FFFD}'.len_utf8() + tail.len());
+        right.push('\u{FFFD}');
+        right.push_str(tail);
+        // `start + 3 < end`: the push never reallocates
+        value.truncate(start);
+        value.push('\u{FFFD}');
+        shrink_string_into_new(value);
+        right
+    }
+}
+
 /// Split `value` in place at UTF-16 code-unit `offset`, returning the right
 /// half. Matches [`utf16_slice`] on surrogate-pair boundaries by replacing each
 /// retained half with `U+FFFD`.
 pub(crate) fn utf16_split_in_place(value: &mut String, offset: u64) -> String {
     let at = utf16_split_byte_offset(value.as_bytes(), offset);
-    let right = if at.split_surrogate {
-        let tail = &value[at.end..];
-        let mut right = String::with_capacity('\u{FFFD}'.len_utf8() + tail.len());
-        right.push('\u{FFFD}');
-        right.push_str(tail);
-        value.truncate(at.start);
-        value.push('\u{FFFD}');
-        right
+    if at.split_surrogate {
+        str_split_surrogate_in_place(value, at.start, at.end)
     } else {
-        value.split_off(at.start)
-    };
-    if value.capacity() > value.len().saturating_mul(2).max(64) {
-        value.shrink_to_fit();
+        str_split_at_byte_in_place(value, at.start)
     }
-    right
 }
 
 /// Split `value` in place at UTF-16 code-unit `offset` using the precomputed
@@ -152,11 +252,7 @@ pub(crate) fn utf16_split_in_place_with_len(value: &mut String, total_utf16_len:
     }
     if total_utf16_len == value.len() as u64 {
         let off = usize::try_from(offset).expect("offset < value.len()");
-        let right = value.split_off(off);
-        if value.capacity() > value.len().saturating_mul(2).max(64) {
-            value.shrink_to_fit();
-        }
-        return right;
+        return str_split_at_byte_in_place(value, off);
     }
     if offset > total_utf16_len / 2 {
         let rem = total_utf16_len - offset;
@@ -164,23 +260,10 @@ pub(crate) fn utf16_split_in_place_with_len(value: &mut String, total_utf16_len:
         for (byte_idx, ch) in value.char_indices().rev() {
             seen += ch.len_utf16() as u64;
             if seen == rem {
-                let right = value.split_off(byte_idx);
-                if value.capacity() > value.len().saturating_mul(2).max(64) {
-                    value.shrink_to_fit();
-                }
-                return right;
+                return str_split_at_byte_in_place(value, byte_idx);
             }
             if seen > rem {
-                let tail = &value[byte_idx + ch.len_utf8()..];
-                let mut right = String::with_capacity('\u{FFFD}'.len_utf8() + tail.len());
-                right.push('\u{FFFD}');
-                right.push_str(tail);
-                value.truncate(byte_idx);
-                value.push('\u{FFFD}');
-                if value.capacity() > value.len().saturating_mul(2).max(64) {
-                    value.shrink_to_fit();
-                }
-                return right;
+                return str_split_surrogate_in_place(value, byte_idx, byte_idx + ch.len_utf8());
             }
         }
         return std::mem::take(value);
@@ -281,13 +364,23 @@ fn scan_key() -> (u64, u64) {
 /// as its list holds, or, in tests, a smaller number that reaches the
 /// refusal. Outside tests it is nothing: a scan makes its list where it
 /// walks, as before.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct ScanLimit {
     #[cfg(test)]
     pub(crate) candidates: Option<usize>,
+    pub(crate) step_budget: usize,
 }
 
-#[derive(Default)]
+impl Default for ScanLimit {
+    fn default() -> Self {
+        Self {
+            #[cfg(test)]
+            candidates: None,
+            step_budget: usize::MAX,
+        }
+    }
+}
+
 struct Scanned {
     order: IdOrderCore,
     /// the place the candidates since the last taken one begin at
@@ -296,6 +389,15 @@ struct Scanned {
     /// refusal in tests.
     #[cfg(test)]
     limit: Option<usize>,
+    /// Remaining remote integration step budget for this scan (`usize::MAX`
+    /// when unbounded).
+    step_budget: usize,
+}
+
+impl Default for Scanned {
+    fn default() -> Self {
+        Self::limited(ScanLimit::default())
+    }
 }
 
 impl Scanned {
@@ -305,30 +407,38 @@ impl Scanned {
         #[cfg(test)]
         {
             Self {
+                order: IdOrderCore::default(),
+                conflict_from: 0,
                 limit: limit.candidates,
-                ..Self::default()
+                step_budget: limit.step_budget,
             }
         }
         #[cfg(not(test))]
         {
-            let ScanLimit {} = limit;
-            Self::default()
+            Self {
+                order: IdOrderCore::default(),
+                conflict_from: 0,
+                step_budget: limit.step_budget,
+            }
         }
     }
 
-    /// The scan is at the candidate `id`. Answers `false` when the list
-    /// does not take it: it holds `2 ^ 30` candidates (`IdOrder.push_spec`).
-    /// Candidates are distinct items of one list, 128 bytes each next to a
-    /// block of 16 bytes on a timeline and their 16 bytes here: a document
-    /// that gets there holds some 170 GB of them. The scan then ends with
-    /// an error, as it would for a struct the document has no room for.
+    /// The scan is at the candidate `id`. Fails when the candidate list is
+    /// full (`TOO_MANY_CANDIDATES`) or when the remote integration step budget
+    /// is exhausted (`TOO_MANY_INTEGRATION_STEPS`).
     #[inline]
-    fn push(&mut self, id: IdCore) -> bool {
+    fn push(&mut self, id: IdCore) -> JwstCodecResult {
         #[cfg(test)]
         if self.limit.is_some_and(|limit| self.order.len() >= limit) {
-            return false;
+            return Err(JwstCodecError::IncompleteDocument(TOO_MANY_CANDIDATES.into()));
         }
-        self.order.push(id)
+        if self.order.len() >= self.step_budget {
+            return Err(too_many_integration_steps());
+        }
+        if !self.order.push(id) {
+            return Err(JwstCodecError::IncompleteDocument(TOO_MANY_CANDIDATES.into()));
+        }
+        Ok(())
     }
 
     /// The candidate the scan is at becomes the left neighbour: nothing
@@ -395,9 +505,12 @@ pub(crate) fn find_conflict_left<T: Clone + Eq>(
         next,
         origin_owner,
     )
+    .map(|(left, _)| left)
 }
 
-/// [find_conflict_left] with the number of candidates its list takes.
+/// [find_conflict_left] with the number of candidates its list takes and an
+/// optional remote integration step budget. Returns `(left,
+/// scanned_candidates)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scan_conflict_left<T: Clone + Eq>(
     limit: ScanLimit,
@@ -408,7 +521,7 @@ pub(crate) fn scan_conflict_left<T: Clone + Eq>(
     mut item: impl FnMut(&T) -> Option<ConflictItem>,
     mut next: impl FnMut(&T) -> Option<T>,
     mut origin_owner: impl FnMut(Id) -> Option<Id>,
-) -> JwstCodecResult<Option<T>> {
+) -> JwstCodecResult<(Option<T>, usize)> {
     let mut scanned = Scanned::limited(limit);
     let origin_left = this.origin_left.map(core_id);
     let origin_right = this.origin_right.map(core_id);
@@ -420,9 +533,7 @@ pub(crate) fn scan_conflict_left<T: Clone + Eq>(
         let Some(candidate) = item(&current) else {
             break;
         };
-        if !scanned.push(core_id(candidate.id)) {
-            return Err(JwstCodecError::IncompleteDocument(TOO_MANY_CANDIDATES.into()));
-        }
+        scanned.push(core_id(candidate.id))?;
 
         // the candidate becomes the left neighbour (`Take`), the scan goes on
         // over it (`Skip`) or ends (`Stop`)
@@ -462,7 +573,7 @@ pub(crate) fn scan_conflict_left<T: Clone + Eq>(
         conflict = next(&current);
     }
 
-    Ok(left)
+    Ok((left, scanned.order.len()))
 }
 
 /// Returns the client of the first dependency (origin left, origin right,
@@ -717,6 +828,123 @@ mod tests {
     }
 
     #[test]
+    fn vec_split_in_place_copies_the_smaller_side_and_bounds_capacity() {
+        let n = if cfg!(miri) { 300 } else { 1 << 16 };
+        for len in [1usize, 2, 3, 17, 64, n] {
+            for at in [0, 1, len / 2, len.saturating_sub(2), len - 1, len] {
+                let mut left: Vec<usize> = (0..len).collect();
+                let right = vec_split_in_place(&mut left, at);
+                assert_eq!(left, (0..at).collect::<Vec<_>>(), "len={len} at={at}");
+                assert_eq!(right, (at..len).collect::<Vec<_>>(), "len={len} at={at}");
+                if 0 < at && at < len {
+                    let (short, long) = if at <= len / 2 {
+                        (&left, &right)
+                    } else {
+                        (&right, &left)
+                    };
+                    assert_eq!(short.capacity(), short.len(), "len={len} at={at}");
+                    assert!(
+                        long.capacity() <= long.len().saturating_mul(2).max(16),
+                        "len={len} at={at}"
+                    );
+                }
+            }
+        }
+
+        // cutting one off the front, then one off the back, again and again:
+        // the long side keeps at most twice the capacity it needs, and the
+        // cut-off unit gets a buffer of its own size
+        for front in [true, false] {
+            let mut rest: Vec<u32> = (0..n as u32).collect();
+            let mut moves = 0;
+            let mut cap = rest.capacity();
+            while rest.len() > 1 {
+                let len = rest.len();
+                let piece = if front {
+                    let mut piece = std::mem::take(&mut rest);
+                    rest = vec_split_in_place(&mut piece, 1);
+                    piece
+                } else {
+                    vec_split_in_place(&mut rest, len - 1)
+                };
+                assert_eq!(piece.len(), 1);
+                // at two units the cut-off one is the larger side (ties go
+                // left) and keeps the old buffer, already shrunk below 16
+                if len > 2 {
+                    assert_eq!(piece.capacity(), 1, "front={front} len={len}");
+                }
+                assert!(rest.capacity() <= rest.len().saturating_mul(2).max(16));
+                if rest.capacity() != cap {
+                    moves += 1;
+                    cap = rest.capacity();
+                }
+            }
+            assert!(moves <= usize::BITS - n.leading_zeros(), "front={front} moves={moves}");
+        }
+    }
+
+    #[test]
+    fn string_splits_copy_the_smaller_side_and_bound_capacity() {
+        let n = if cfg!(miri) { 300 } else { 1 << 17 };
+        let a = "a".repeat(n);
+
+        // ASCII, near either end
+        for at in [1, n - 2] {
+            let mut left = a.clone();
+            let right = utf16_split_in_place_with_len(&mut left, n as u64, at as u64);
+            assert_eq!((left.len(), right.len()), (at, n - at));
+            let short = if at == 1 { &left } else { &right };
+            assert_eq!(short.capacity(), short.len());
+            let long = if at == 1 { &right } else { &left };
+            assert!(long.capacity() <= long.len().saturating_mul(2).max(64));
+        }
+
+        // a surrogate pair cut near either end of a long non-ASCII string
+        let front = format!("😀{a}中");
+        let total = front.encode_utf16().count() as u64;
+        for (s, offset) in [(front.clone(), 1), (format!("中{a}😀b"), total - 2)] {
+            let total = s.encode_utf16().count() as u64;
+            for split in [
+                utf16_split_in_place_with_len as fn(&mut String, u64, u64) -> String,
+                |s: &mut String, _: u64, o: u64| utf16_split_in_place(s, o),
+            ] {
+                let mut left = s.clone();
+                let right = split(&mut left, total, offset);
+                assert_eq!(left, utf16_slice(&s, 0, offset));
+                assert_eq!(right, utf16_slice(&s, offset, u64::MAX));
+                assert_eq!(left.encode_utf16().count() as u64, offset);
+                assert_eq!(right.encode_utf16().count() as u64, total - offset);
+                let (short, long) = if offset == 1 { (&left, &right) } else { (&right, &left) };
+                assert!(
+                    short.capacity() <= short.len() + 3,
+                    "{} {}",
+                    short.capacity(),
+                    short.len()
+                );
+                assert!(long.capacity() <= long.len().saturating_mul(2).max(64));
+            }
+        }
+
+        // one unit at a time off the front: the long side moves into a new
+        // buffer at most log2(n) times
+        let mut rest = a.clone();
+        let mut moves = 0;
+        let mut cap = rest.capacity();
+        while rest.len() > 1 {
+            let mut piece = std::mem::take(&mut rest);
+            let len = piece.len() as u64;
+            rest = utf16_split_in_place_with_len(&mut piece, len, 1);
+            assert_eq!((piece.as_str(), piece.capacity()), ("a", 1));
+            assert!(rest.capacity() <= rest.len().saturating_mul(2).max(64));
+            if rest.capacity() != cap {
+                moves += 1;
+                cap = rest.capacity();
+            }
+        }
+        assert!(moves <= usize::BITS - n.leading_zeros(), "moves={moves}");
+    }
+
+    #[test]
     #[allow(clippy::type_complexity)]
     fn missing_dependency_order() {
         let state = StateVector::from([(1, 10), (2, 5)]);
@@ -929,7 +1157,7 @@ mod tests {
             // how often a scan has to look further back than by hand
             let mut scanned = Scanned::default();
             for node in &nodes {
-                assert!(scanned.push(core_id(node.id)));
+                assert!(scanned.push(core_id(node.id)).is_ok());
             }
             // (the first candidate is where a list that answered nothing
             // yet looks first)
@@ -953,7 +1181,7 @@ mod tests {
                 let mut scanned = Scanned::default();
                 let mut conflicting_from = 0;
                 for at in 0..count {
-                    assert!(scanned.push(id(at as u64)));
+                    assert!(scanned.push(id(at as u64)).is_ok());
                     if take_at == Some(at) {
                         scanned.take();
                         conflicting_from = at + 1;
@@ -972,7 +1200,7 @@ mod tests {
                     // one more candidate in the second round
                     assert_eq!(scanned.order.is_indexed(), count + round as usize > RECENT);
                     // and the scan goes on
-                    assert!(scanned.push(id(1_000 + round)));
+                    assert!(scanned.push(id(1_000 + round)).is_ok());
                     assert_eq!(scanned.find(id(1_000 + round)), (true, true));
                     scanned.take();
                     assert_eq!(scanned.find(id(1_000 + round)), (true, false));
@@ -997,7 +1225,10 @@ mod tests {
             .collect();
         let scan = |limit: Option<usize>, right: Option<usize>| {
             scan_conflict_left(
-                ScanLimit { candidates: limit },
+                ScanLimit {
+                    candidates: limit,
+                    step_budget: usize::MAX,
+                },
                 item(9, 0, None, None),
                 None,
                 Some(0),
@@ -1012,6 +1243,7 @@ mod tests {
                 |&index| nodes.get(index).and_then(|node| node.right),
                 |_| None,
             )
+            .map(|(left, _)| left)
         };
         assert_eq!(scan(None, None), Ok(Some(4)));
         // a list that takes every candidate the scan meets changes nothing

@@ -213,6 +213,26 @@ impl DocOptions {
     }
 }
 
+struct DeferOrigin(Option<Origin>);
+
+impl Drop for DeferOrigin {
+    fn drop(&mut self) {
+        if let Some(origin) = self.0.take() {
+            after_unlock(move || drop(origin));
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn map_remote_integration_error(err: JwstCodecError) -> ReadError {
+    if matches!(&err, JwstCodecError::IncompleteDocument(msg) if msg == TOO_MANY_INTEGRATION_STEPS) {
+        ReadError::ResourceLimit("integration steps")
+    } else {
+        ReadError::InvalidUpdate(err)
+    }
+}
+
 /// The subdocument an item holds, from its GUID and options. They carry no
 /// client ID: with the `random` feature it gets a random one; without it the
 /// document waits for the host to set one ([Doc::client_required]).
@@ -272,6 +292,18 @@ impl PartialEq for Doc {
 }
 
 impl Doc {
+    /// Default remote update integration step budget (`64_000_000`), aligned
+    /// with [`ReadLimits::default`] (`2_000_000 * 32`).
+    ///
+    /// Covers multi-million-character collaborative text editing and
+    /// hundred-thousand-element array mutations out of the box; for trusted
+    /// offline history merges that require tens of GB of in-place splits or
+    /// tens of millions of conflict scans in one call, raise the budget via
+    /// [`Doc::with_max_remote_integration_steps`] /
+    /// [`Doc::set_max_remote_integration_steps`] (or pass `usize::MAX`).
+    pub const DEFAULT_MAX_REMOTE_INTEGRATION_STEPS: usize =
+        read::integration_steps_for_max_structs(ReadLimits::DEFAULT_MAX_STRUCTS);
+
     #[cfg(any(test, feature = "bench", feature = "random"))]
     pub fn new() -> Self {
         Self::with_options(DocOptions::default())
@@ -288,6 +320,38 @@ impl Doc {
             events,
             store,
         }
+    }
+
+    /// Sets the maximum number of integration steps allowed per remote update
+    /// application (defaulting to
+    /// [`Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS`]) and returns `self`.
+    ///
+    /// When a remote update exhausts this budget, structs and deletions
+    /// already applied stay committed and any previously queued pending
+    /// updates remain queued (see [`Doc::apply_update`]). Raise the budget
+    /// (or pass `usize::MAX` for trusted offline workloads) and retry to
+    /// finish integrating.
+    pub fn with_max_remote_integration_steps(mut self, max_steps: usize) -> Self {
+        self.set_max_remote_integration_steps(max_steps);
+        self
+    }
+
+    /// Updates the maximum number of integration steps allowed per remote
+    /// update application (defaulting to
+    /// [`Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS`]).
+    ///
+    /// Raise the budget or pass `usize::MAX` for trusted offline workloads
+    /// whose single-call merge involves tens of GB of content splitting or
+    /// tens of millions of conflict scans.
+    pub fn set_max_remote_integration_steps(&mut self, max_steps: usize) {
+        or_released(write_store(&self.store).map(|mut store| {
+            store.remote_steps.default_limit = max_steps;
+        }));
+    }
+
+    /// Returns the configured remote update integration step budget.
+    pub fn max_remote_integration_steps(&self) -> usize {
+        or_released(read_store(&self.store).map(|store| store.default_remote_step_limit()))
     }
 
     /// A document with `client_id` and a random GUID.
@@ -436,19 +500,46 @@ impl Doc {
         Self::try_from_binary_v1_with_options(binary, DocOptions::default())
     }
 
+    /// Decodes and integrates a V1 binary update into a new [`Doc`] under
+    /// explicit [`ReadLimits`].
+    #[cfg(any(test, feature = "bench", feature = "random"))]
+    pub fn try_from_binary_v1_with_limits<T: AsRef<[u8]>>(binary: T, limits: &ReadLimits) -> Result<Self, ReadError> {
+        Self::try_from_binary_v1_with_options_and_limits(binary, DocOptions::default(), limits)
+    }
+
     pub fn try_from_binary_v1_with_options<T: AsRef<[u8]>>(binary: T, options: DocOptions) -> JwstCodecResult<Self> {
         let mut doc = Doc::with_options(options);
         doc.apply_update_from_binary_v1(binary)?;
         Ok(doc)
     }
 
+    /// Decodes and integrates a V1 binary update into a new [`Doc`] created
+    /// with `options`, enforcing [`ReadLimits`] for both wire decoding and
+    /// remote integration steps.
+    pub fn try_from_binary_v1_with_options_and_limits<T: AsRef<[u8]>>(
+        binary: T,
+        options: DocOptions,
+        limits: &ReadLimits,
+    ) -> Result<Self, ReadError> {
+        let mut doc = Doc::with_options(options);
+        doc.apply_update_from_binary_v1_with_limits(binary, limits)?;
+        Ok(doc)
+    }
+
     /// Decodes and applies a remote Yjs Update V1, rejecting `Any` values
-    /// nested deeper than [Any::DEFAULT_MAX_DEPTH] like [Update::decode_v1].
-    /// For trusted updates nested deeper, decode them with
-    /// [Update::decode_v1_with_max_any_depth] and call [Doc::apply_update].
+    /// nested deeper than [Any::DEFAULT_MAX_DEPTH] like [Update::decode_v1]
+    /// and enforcing the document's remote integration step budget (defaulting
+    /// to [Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS]; configure with
+    /// [Doc::with_max_remote_integration_steps] or
+    /// [Doc::set_max_remote_integration_steps]). For trusted updates nested
+    /// deeper, decode them with [Update::decode_v1_with_max_any_depth] and
+    /// call [Doc::apply_update].
     ///
     /// An update that decodes is applied as by [Doc::apply_update], which
-    /// says what an error leaves in the document.
+    /// says what an error (including step budget exhaustion) leaves in the
+    /// document: structs and deletions already applied stay committed, while
+    /// previously queued pending updates remain waiting until retried with a
+    /// higher budget.
     pub fn apply_update_from_binary_v1<T: AsRef<[u8]>>(&mut self, binary: T) -> JwstCodecResult {
         let buffer = binary.as_ref();
         if buffer == [0, 0] {
@@ -468,18 +559,88 @@ impl Doc {
         if !store.collector.is_empty() {
             return Err(JwstCodecError::OpenTransactionFrame);
         }
+        let step_budget = store.default_remote_step_limit();
         if batch.clients.len() <= 1
             && store.pending.is_none()
             && !store.events.has_subscribers_fast()
             && store.history_hook.is_none()
             && !store.has_formatted_text
         {
-            return Self::apply_single_client_batch_fast(&mut store, batch);
+            return Self::apply_single_client_batch_fast(&mut store, batch, step_budget);
         }
-        Self::apply_update_with_origin_locked(&mut store, batch.into_update(), None)
+        Self::apply_update_with_origin_locked(&mut store, batch.into_update(), None, step_budget)
     }
 
-    fn apply_single_client_batch_fast(store: &mut DocStore, mut batch: DecodedBatch) -> JwstCodecResult {
+    /// Decodes and applies a remote Yjs Update V1 under explicit
+    /// [`ReadLimits`] (no origin).
+    ///
+    /// Both wire decoding and Phase-2 integration steps
+    /// (`limits.max_structs.saturating_mul(32).max(256)`) are bounded,
+    /// returning [`ReadError::ResourceLimit`] when any limit is exceeded.
+    pub fn apply_update_from_binary_v1_with_limits<T: AsRef<[u8]>>(
+        &mut self,
+        binary: T,
+        limits: &ReadLimits,
+    ) -> Result<(), ReadError> {
+        self.apply_update_from_binary_v1_with_origin_and_limits(binary, None, limits)
+    }
+
+    /// Decodes and applies a remote Yjs Update V1 with `origin` under explicit
+    /// [`ReadLimits`].
+    ///
+    /// Both wire decoding and Phase-2 integration steps
+    /// (`limits.max_structs.saturating_mul(32).max(256)`) are bounded,
+    /// returning [`ReadError::ResourceLimit`] when any limit is exceeded.
+    pub fn apply_update_from_binary_v1_with_origin_and_limits<T: AsRef<[u8]>>(
+        &self,
+        binary: T,
+        origin: impl Into<Option<Origin>>,
+        limits: &ReadLimits,
+    ) -> Result<(), ReadError> {
+        let mut origin = DeferOrigin(origin.into());
+        let buffer = binary.as_ref();
+        if buffer.len() > limits.max_input_bytes {
+            return Err(ReadError::ResourceLimit("input bytes"));
+        }
+        let step_budget = read::integration_steps_for_max_structs(limits.max_structs);
+        if buffer == [0, 0] {
+            let mut store = write_store(&self.store).map_err(ReadError::InvalidUpdate)?;
+            if !store.collector.is_empty() {
+                return Err(ReadError::InvalidUpdate(JwstCodecError::OpenTransactionFrame));
+            }
+            if store.pending.is_none() {
+                return Ok(());
+            }
+            return Self::apply_update_with_origin_locked(&mut store, Update::default(), origin.0.take(), step_budget)
+                .map_err(map_remote_integration_error);
+        }
+
+        let batch = Update::decode_batch_v1_with_limits(buffer, limits)?;
+        let mut store = write_store(&self.store).map_err(ReadError::InvalidUpdate)?;
+        if !store.collector.is_empty() {
+            return Err(ReadError::InvalidUpdate(JwstCodecError::OpenTransactionFrame));
+        }
+        if origin.0.is_none()
+            && batch.clients.len() <= 1
+            && store.pending.is_none()
+            && !store.events.has_subscribers_fast()
+            && store.history_hook.is_none()
+            && !store.has_formatted_text
+        {
+            return Self::apply_single_client_batch_fast(&mut store, batch, step_budget)
+                .map_err(map_remote_integration_error);
+        }
+        Self::apply_update_with_origin_locked(&mut store, batch.into_update(), origin.0.take(), step_budget)
+            .map_err(map_remote_integration_error)
+    }
+
+    fn apply_single_client_batch_fast(
+        store: &mut DocStore,
+        mut batch: DecodedBatch,
+        step_budget: usize,
+    ) -> JwstCodecResult {
+        let mut store = RemoteStepGuard::enter(store, step_budget);
+        let store = &mut *store;
         let own_client = store.client();
         let before_own_clock = store.get_state(own_client);
 
@@ -510,8 +671,10 @@ impl Doc {
                                         .checked_sub(offset)
                                         .filter(|&n| n > 0)
                                         .ok_or_else(|| JwstCodecError::IncompleteDocument("zero-length struct".into()));
-                                    match rem_len.and_then(|rem_len| store.add_node(Node::new_gc(id + offset, rem_len)))
-                                    {
+                                    match rem_len.and_then(|rem_len| {
+                                        store.charge_remote_step()?;
+                                        store.add_node(Node::new_gc(id + offset, rem_len))
+                                    }) {
                                         Ok(()) => {
                                             local_state = local_state.max(next_state);
                                         }
@@ -662,12 +825,19 @@ impl Doc {
     ///
     /// # Errors
     ///
-    /// The document refuses a struct or a deletion for what it is (a parent
-    /// or an origin that cannot be its own, clocks past `u64::MAX`) or for
-    /// room (it holds as many items, types or structs as it takes). An error
-    /// does not undo the transaction: the structs and deletions applied
-    /// before the refused one stay and are committed, as when a closure of
-    /// [Doc::transact_mut] fails.
+    /// The document refuses a struct or a deletion for one of three reasons:
+    ///
+    /// 1. For what it is (a parent or an origin that cannot be its own, clocks
+    ///    past `u64::MAX`): dropped so later updates do not fail on it again.
+    /// 2. For room (it holds as many items, types or structs as it takes): kept
+    ///    waiting when it was already pending.
+    /// 3. For per-call remote integration step budget exhaustion
+    ///    ([Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS]): kept waiting when it
+    ///    was already pending, and applied once retried with a higher budget.
+    ///
+    /// An error does not undo the transaction: the structs and deletions
+    /// applied before the refused one stay and are committed, as when a
+    /// closure of [Doc::transact_mut] fails.
     ///
     /// Nothing that waited in the document before the call is lost to an
     /// error:
@@ -677,9 +847,9 @@ impl Doc {
     ///   it again.
     /// - When it refuses a struct or a deletion that waited, or one of `update`
     ///   that waited for those, everything not applied yet keeps waiting. One
-    ///   refused for room waits with the rest and is applied by the first
-    ///   update after there is room. One refused for what it is is dropped,
-    ///   alone: it would be refused again with every update.
+    ///   refused for room or step budget waits with the rest and is applied by
+    ///   the first update after there is room or budget. One refused for what
+    ///   it is is dropped, alone: it would be refused again with every update.
     pub fn apply_update(&mut self, update: Update) -> JwstCodecResult {
         self.apply_update_with_origin(update, None)
     }
@@ -687,40 +857,24 @@ impl Doc {
     /// Applies a remote update in a transaction of its own with `origin`. See
     /// [Doc::apply_update] for what an error leaves in the document.
     pub fn apply_update_with_origin(&self, update: Update, origin: impl Into<Option<Origin>>) -> JwstCodecResult {
-        let origin = origin.into();
-        let mut store = match write_store(&self.store) {
-            Ok(store) => store,
-            Err(error) => {
-                if let Some(origin) = origin {
-                    after_unlock(move || drop(origin));
-                }
-                return Err(error);
-            }
-        };
+        let mut origin = DeferOrigin(origin.into());
+        let mut store = write_store(&self.store)?;
         if !store.collector.is_empty() {
-            drop(store);
-            if let Some(origin) = origin {
-                after_unlock(move || drop(origin));
-            }
             return Err(JwstCodecError::OpenTransactionFrame);
         }
-        Self::apply_update_with_origin_locked(&mut store, update, origin)
+        let step_budget = store.default_remote_step_limit();
+        Self::apply_update_with_origin_locked(&mut store, update, origin.0.take(), step_budget)
     }
 
     fn apply_update_with_origin_locked(
         store: &mut DocStore,
         update: Update,
         origin: Option<Origin>,
+        step_budget: usize,
     ) -> JwstCodecResult {
-        struct DeferOrigin(Option<Origin>);
-        impl Drop for DeferOrigin {
-            fn drop(&mut self) {
-                if let Some(origin) = self.0.take() {
-                    after_unlock(move || drop(origin));
-                }
-            }
-        }
         let origin = DeferOrigin(origin);
+        let mut store = RemoteStepGuard::enter(store, step_budget);
+        let store = &mut *store;
 
         if !store.events.has_subscribers_fast() && store.history_hook.is_none() {
             if store.pending.is_none() && update.pending.is_none() && !store.has_formatted_text {
@@ -905,7 +1059,10 @@ impl Doc {
         };
         if unblocked {
             transact_mut_with(store_ref, None, false, |tx| {
-                Self::integrate_update(tx.store_mut(), Update::default())
+                let store = tx.store_mut();
+                let step_budget = store.default_remote_step_limit();
+                let mut store = RemoteStepGuard::enter(store, step_budget);
+                Self::integrate_update(&mut store, Update::default())
             })?;
         }
         Ok(applied)
@@ -1023,27 +1180,49 @@ impl Doc {
     /// error. When the store refuses a struct or a deletion once what waited
     /// is taken out of it, everything that has not gone into the store waits
     /// in it again ([Doc::keep_waiting]) and the error is returned. The
-    /// refused one waits too when it was refused for room
-    /// ([refused_for_room]): it goes in with the first update after there is
-    /// room. Refused for what it is, it is left out, or every later update
-    /// would end in its error; what follows it keeps waiting.
+    /// refused one waits too when it was refused for room or per-call step
+    /// budget ([refused_for_room]): it goes in with the first update after
+    /// there is room or budget. Refused for what it is, it is left out, or
+    /// every later update would end in its error; what follows it keeps
+    /// waiting.
     pub(in crate::doc) fn integrate_update(store: &mut DocStore, mut update: Update) -> JwstCodecResult {
         // `update` holds what waited in the store: every round but the first
         let mut retry = false;
-        // `update` as such a round began, kept by a store that is short of
-        // room for it ([DocStore::short_of_room_for])
+        // `update` as such a round began, kept when a bounded step budget is
+        // active or the store is short of room for it
+        // ([DocStore::short_of_room_for])
         let mut before = None;
 
         loop {
+            if store.remote_steps.remaining != usize::MAX
+                && let Err(error) = store.charge_remote_steps(update.structs.len())
+            {
+                if retry {
+                    Self::keep_waiting(store, &error, update, before);
+                }
+                return Err(error);
+            }
             // the walk ends, and lets go of the update, before what a
             // refusal leaves of the update is kept
             let refused = {
                 let mut structs = update.iter(store.get_state_vector());
+                let recover_budget = retry && store.remote_steps.remaining != usize::MAX;
                 loop {
                     let Some((wire, offset)) = structs.next() else {
                         break None;
                     };
-                    if let Err(error) = store.integrate_wire(wire, offset) {
+                    if recover_budget {
+                        if let Err((error, recovered)) = store.integrate_wire_recoverable(wire, offset) {
+                            if refused_for_step_budget(&error)
+                                && let Some(wire) = recovered
+                            {
+                                structs.give_back_one(wire);
+                            } else {
+                                structs.give_back();
+                            }
+                            break Some(error);
+                        }
+                    } else if let Err(error) = store.integrate_wire(wire, offset) {
                         if retry {
                             structs.give_back();
                         }
@@ -1058,8 +1237,11 @@ impl Doc {
                 return Err(error);
             }
 
-            if let Err((error, _, _)) = Self::apply_update_delete_set(store, &mut update) {
+            if let Err((error, client, range)) = Self::apply_update_delete_set(store, &mut update) {
                 if retry {
+                    if refused_for_step_budget(&error) {
+                        update.delete_set.add_range(client, range);
+                    }
                     Self::keep_waiting(store, &error, update, before);
                 }
                 return Err(error);
@@ -1080,7 +1262,7 @@ impl Doc {
                     // what waited goes back, with the deletion when it
                     // is to be tried again and with what of this update
                     // waits
-                    if refused_for_room(&error) {
+                    if refused_for_room(&error) || refused_for_step_budget(&error) {
                         pending_update.delete_set.add_range(client, range);
                     }
                     Update::merge_into(&mut update, [pending_update]);
@@ -1109,6 +1291,8 @@ impl Doc {
                 }
                 if retry && store.short_of_room_for(&update) {
                     before = Some(update.clone());
+                } else {
+                    before = None;
                 }
             } else {
                 // no pending update at store

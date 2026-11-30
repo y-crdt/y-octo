@@ -208,6 +208,58 @@ impl DeleteFrame {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RemoteStepBudget {
+    pub(crate) default_limit: usize,
+    pub(crate) remaining: usize,
+}
+
+impl Default for RemoteStepBudget {
+    fn default() -> Self {
+        Self {
+            default_limit: Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS,
+            remaining: usize::MAX,
+        }
+    }
+}
+
+pub(crate) struct RemoteStepGuard<'a> {
+    store: &'a mut DocStore,
+    prev: usize,
+}
+
+impl<'a> RemoteStepGuard<'a> {
+    #[inline]
+    pub(crate) fn enter(store: &'a mut DocStore, budget: usize) -> Self {
+        let prev = store.remote_steps.remaining;
+        store.remote_steps.remaining = budget;
+        Self { store, prev }
+    }
+}
+
+impl std::ops::Deref for RemoteStepGuard<'_> {
+    type Target = DocStore;
+
+    #[inline]
+    fn deref(&self) -> &DocStore {
+        self.store
+    }
+}
+
+impl std::ops::DerefMut for RemoteStepGuard<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut DocStore {
+        self.store
+    }
+}
+
+impl Drop for RemoteStepGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.store.remote_steps.remaining = self.prev;
+    }
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct DocStore {
     client: Client,
@@ -263,6 +315,9 @@ pub(crate) struct DocStore {
     pub events: Arc<EventHub>,
     /// History stage of the commit pipeline.
     pub history_hook: Option<Box<dyn CommitHook>>,
+    /// Remote update integration step budget (`remaining == usize::MAX` outside
+    /// remote update integration).
+    pub(crate) remote_steps: RemoteStepBudget,
     /// A smaller number of candidates than a conflict scan takes, to reach
     /// its refusal in tests.
     #[cfg(test)]
@@ -275,6 +330,75 @@ pub(crate) type WeakStoreRef = Weak<RwLock<DocStore>>;
 impl PartialEq for DocStore {
     fn eq(&self, other: &Self) -> bool {
         self.client == other.client
+    }
+}
+
+/// What [`DocStore::integrate_wire_recoverable`] needs to hand back a wire
+/// item the step budget refused: the parts integration rewrites (origins,
+/// parent, a type's name) as they came, and the content once it leaves the
+/// wire form. Built only on the cold retry path.
+struct WireItemRecovery {
+    origin_left_id: Option<Id>,
+    origin_right_id: Option<Id>,
+    parent: Option<WireParent>,
+    parent_sub: Option<SmolStr>,
+    orig_type_name: Option<String>,
+    recovered_content: Option<Content>,
+    recovered_wire: Option<WireStruct>,
+}
+
+impl WireItemRecovery {
+    #[cold]
+    #[inline(never)]
+    fn capture(item: &WireItem) -> Self {
+        Self {
+            origin_left_id: item.origin_left_id,
+            origin_right_id: item.origin_right_id,
+            parent: item.parent.clone(),
+            parent_sub: item.parent_sub.clone(),
+            orig_type_name: match &item.content {
+                WireContent::Type { name, .. } => name.clone(),
+                _ => None,
+            },
+            recovered_content: None,
+            recovered_wire: None,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn wire_item(&mut self, id: Id, len: u64, content: WireContent, flags: u8) -> WireStruct {
+        WireStruct::Item(Box::new(WireItem {
+            id,
+            len,
+            origin_left_id: self.origin_left_id,
+            origin_right_id: self.origin_right_id,
+            parent: self.parent.take(),
+            parent_sub: self.parent_sub.take(),
+            content,
+            flags,
+        }))
+    }
+
+    /// The struct was refused before its content left the wire form.
+    #[cold]
+    #[inline(never)]
+    fn stash_before_into_content(&mut self, id: Id, len: u64, content: WireContent, flags: u8) {
+        self.recovered_wire = Some(self.wire_item(id, len, content, flags));
+    }
+
+    /// The struct was refused after its content was saved in
+    /// `recovered_content`: turn it back into wire form while `type_arena`
+    /// still holds a type it may carry.
+    #[cold]
+    #[inline(never)]
+    fn finish_from_arena(&mut self, type_arena: &TypeArena, id: Id, len: u64, flags: u8) {
+        let Some(content) = self.recovered_content.take() else {
+            return;
+        };
+        if let Ok(content) = WireContent::from_owned_content(type_arena, content, self.orig_type_name.take()) {
+            self.recovered_wire = Some(self.wire_item(id, len, content, flags));
+        }
     }
 }
 
@@ -292,6 +416,29 @@ impl DocStore {
             staging: true,
             ..Default::default()
         }
+    }
+
+    #[inline]
+    pub(crate) fn default_remote_step_limit(&self) -> usize {
+        self.remote_steps.default_limit
+    }
+
+    #[inline(always)]
+    pub(crate) fn charge_remote_steps(&mut self, steps: usize) -> JwstCodecResult {
+        let rem = self.remote_steps.remaining;
+        if rem != usize::MAX {
+            if rem < steps {
+                self.remote_steps.remaining = 0;
+                return Err(too_many_integration_steps());
+            }
+            self.remote_steps.remaining = rem - steps;
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub(crate) fn charge_remote_step(&mut self) -> JwstCodecResult {
+        self.charge_remote_steps(1)
     }
 
     pub fn client(&self) -> Client {
@@ -480,6 +627,15 @@ impl DocStore {
         if diff == 0 || diff >= left.len {
             return Err(JwstCodecError::ItemSplitNotSupport);
         }
+        let split_steps = 1usize.saturating_add(
+            self.type_arena
+                .items
+                .get(left_idx)
+                .expect("stored item")
+                .content
+                .split_work_steps(left.len, diff),
+        );
+        self.charge_remote_steps(split_steps)?;
         if !self.blocks_fit(1)
             && self
                 .items
@@ -552,7 +708,7 @@ impl DocStore {
             items.get_mut(next).expect("right neighbor").left = Some(right_idx);
         }
         if let Some((parent, key)) = update_key {
-            self.type_arena[parent].map_set(key, Some(right_idx));
+            self.type_arena[parent].map_set_tail(key, Some(right_idx));
         }
         let kind = if left.deleted() {
             BlockKind::DeletedItem(right_idx)
@@ -667,6 +823,29 @@ impl DocStore {
             {
                 check(link)?;
             }
+            for (_, chain) in ty.map_chains() {
+                if let Some(head) = chain.head {
+                    check(head)?;
+                    if self.type_arena.items.get(head).is_none_or(|item| item.left.is_some()) {
+                        return Err(JwstCodecError::IncompleteDocument(
+                            "map chain head has left neighbor".into(),
+                        ));
+                    }
+                }
+                if let Some(tail) = chain.tail {
+                    check(tail)?;
+                    if self.type_arena.items.get(tail).is_none_or(|item| item.right.is_some()) {
+                        return Err(JwstCodecError::IncompleteDocument(
+                            "map chain tail has right neighbor".into(),
+                        ));
+                    }
+                }
+                if chain.head != self.head(chain.tail) {
+                    return Err(JwstCodecError::IncompleteDocument(
+                        "map chain head/tail mismatch".into(),
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -777,6 +956,25 @@ impl DocStore {
     }
 
     pub(crate) fn integrate_wire_item(&mut self, wire: WireItem, offset: u64) -> JwstCodecResult {
+        self.charge_remote_step()?;
+        self.integrate_wire_item_inner(wire, offset, None)
+    }
+
+    /// The one integration of a wire item, for [`Self::integrate_wire_item`]
+    /// and [`Self::integrate_wire_recoverable`]. With `recovery`, a refusal
+    /// for the step budget leaves the untouched struct in
+    /// `recovery.recovered_wire` so the caller can retry it later.
+    ///
+    /// The recovery state lives in the cold caller's frame and is reached
+    /// through the one pointer: this frame, inlined into the hot loop, holds
+    /// no copies of the struct's origins, parent or content.
+    #[inline(always)]
+    fn integrate_wire_item_inner(
+        &mut self,
+        wire: WireItem,
+        offset: u64,
+        mut recovery: Option<&mut WireItemRecovery>,
+    ) -> JwstCodecResult {
         let WireItem {
             id,
             len,
@@ -811,14 +1009,24 @@ impl DocStore {
                 (offset > 0).then(|| id + offset),
             ],
         )?;
-        let (left, right, resolved_parent) = self.repair_wire(
+        let (left, right, resolved_parent) = match self.repair_wire(
             id,
             &mut origin_left_id,
             &mut origin_right_id,
             parent,
             &mut parent_sub,
             offset,
-        )?;
+        ) {
+            Ok(repaired) => repaired,
+            Err(err) => {
+                if let Some(rec) = recovery
+                    && refused_for_step_budget(&err)
+                {
+                    rec.stash_before_into_content(id, len, content, flags);
+                }
+                return Err(err);
+            }
+        };
 
         // A type decoded from the wire enters the arena with its carrier and
         // leaves it again unless that carrier ends up in the store: nothing
@@ -860,7 +1068,19 @@ impl DocStore {
             content,
             flags: item_flags,
         };
-        let result = self.integrate_item(item, offset, None);
+        let result = self.integrate_item_inner(
+            item,
+            offset,
+            None,
+            recovery.as_deref_mut().map(|rec| &mut rec.recovered_content),
+        );
+        if let Err(err) = &result
+            && let Some(rec) = recovery
+            && refused_for_step_budget(err)
+        {
+            // before the rollback: a type's content is read from the arena
+            rec.finish_from_arena(&self.type_arena, id, len, flags);
+        }
         if child && !matches!(result, Ok(Some(_))) {
             self.type_arena.rollback(types_before);
         }
@@ -874,12 +1094,55 @@ impl DocStore {
                     .checked_sub(offset)
                     .filter(|&n| n > 0)
                     .ok_or_else(|| JwstCodecError::IncompleteDocument("zero-length struct".into()))?;
+                self.charge_remote_step()?;
                 return self.add_node(Node::new_gc(id + offset, len));
             }
-            WireStruct::Skip { id, len } => return self.add_node(Node::new_skip(id, len)),
+            WireStruct::Skip { id, len } => {
+                self.charge_remote_step()?;
+                return self.add_node(Node::new_skip(id, len));
+            }
             WireStruct::Item(wire) => *wire,
         };
         self.integrate_wire_item(wire, offset)
+    }
+
+    /// Cold retry-only integration entry that returns the untouched
+    /// [`WireStruct`] on step-budget exhaustion without cloning payloads.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn integrate_wire_recoverable(
+        &mut self,
+        wire: WireStruct,
+        offset: u64,
+    ) -> Result<(), (JwstCodecError, Option<WireStruct>)> {
+        let wire_box = match wire {
+            WireStruct::Gc { id, len } => {
+                let Some(rem_len) = len.checked_sub(offset).filter(|&n| n > 0) else {
+                    return Err((JwstCodecError::IncompleteDocument("zero-length struct".into()), None));
+                };
+                if let Err(err) = self.charge_remote_step() {
+                    return Err((err, Some(WireStruct::Gc { id, len })));
+                }
+                return self
+                    .add_node(Node::new_gc(id + offset, rem_len))
+                    .map_err(|err| (err, None));
+            }
+            WireStruct::Skip { id, len } => {
+                if let Err(err) = self.charge_remote_step() {
+                    return Err((err, Some(WireStruct::Skip { id, len })));
+                }
+                return self.add_node(Node::new_skip(id, len)).map_err(|err| (err, None));
+            }
+            WireStruct::Item(wire_box) => {
+                if let Err(err) = self.charge_remote_step() {
+                    return Err((err, Some(WireStruct::Item(wire_box))));
+                }
+                wire_box
+            }
+        };
+        let mut rec = WireItemRecovery::capture(&wire_box);
+        self.integrate_wire_item_inner(*wire_box, offset, Some(&mut rec))
+            .map_err(|err| (err, rec.recovered_wire))
     }
 
     /// Whether the store may refuse a struct or a deletion of `update` for
@@ -906,16 +1169,40 @@ impl DocStore {
             && self.type_arena.items.fits_within(items, candidates))
     }
 
-    pub fn integrate_item(&mut self, mut this: Item, offset: u64, parent: Option<TypeIdx>) -> JwstCodecResult<ItemRef> {
+    #[cold]
+    #[inline(never)]
+    fn save_item_content(slot: Option<&mut Option<Content>>, this: &mut Item) {
+        if let Some(slot) = slot {
+            *slot = Some(std::mem::replace(&mut this.content, Content::Deleted(0)));
+        }
+    }
+
+    #[inline(always)]
+    pub fn integrate_item(&mut self, this: Item, offset: u64, parent: Option<TypeIdx>) -> JwstCodecResult<ItemRef> {
+        self.integrate_item_inner(this, offset, parent, None)
+    }
+
+    fn integrate_item_inner(
+        &mut self,
+        mut this: Item,
+        offset: u64,
+        parent: Option<TypeIdx>,
+        recover_content: Option<&mut Option<Content>>,
+    ) -> JwstCodecResult<ItemRef> {
         if this.len() <= offset {
             return Err(JwstCodecError::IncompleteDocument("zero-length struct".into()));
         }
+        let rem_len = this.len - offset;
         if offset > 0 {
             this.id.clock += offset;
-            if let Some(left_ref) = self
-                .split_at_and_get_left(Id::new(this.id.client, this.id.clock - 1))?
-                .as_item()
-            {
+            let left_node = match self.split_at_and_get_left(Id::new(this.id.client, this.id.clock - 1)) {
+                Ok(node) => node,
+                Err(err) => {
+                    Self::save_item_content(recover_content, &mut this);
+                    return Err(err);
+                }
+            };
+            if let Some(left_ref) = left_node.as_item() {
                 // The integrated prefix of this item becomes its left
                 // neighbor. In honest updates it is the same item, so
                 // it lives in the same list; a byzantine update can
@@ -930,8 +1217,10 @@ impl DocStore {
                 this.set_origin_left_id(self.type_arena.items.get(left_ref).map(|left| left.last_id()));
                 this.left = Some(left_ref);
             }
-            let right_content = this.content.split(offset)?.1;
-            this.replace_content_with_len(right_content, this.len - offset);
+            if let Err(err) = self.charge_remote_steps(this.content.split_work_steps(this.len, offset)) {
+                Self::save_item_content(recover_content, &mut this);
+                return Err(err);
+            }
         }
 
         if let Some(ty) = &this.parent {
@@ -947,8 +1236,18 @@ impl DocStore {
                 // so walk its ancestors. Local callers insert a type
                 // they checked before (`check_insertable`) and can
                 // only create direct loops, checked above.
-                if parent.is_none() && self.type_arena.is_above(*inner, *ty) {
-                    return Err(JwstCodecError::InvalidParent);
+                if parent.is_none() {
+                    match self
+                        .type_arena
+                        .is_above_budgeted(*inner, *ty, &mut self.remote_steps.remaining)
+                    {
+                        Ok(true) => return Err(JwstCodecError::InvalidParent),
+                        Ok(false) => {}
+                        Err(err) => {
+                            Self::save_item_content(recover_content, &mut this);
+                            return Err(err);
+                        }
+                    }
                 }
             }
         }
@@ -1006,20 +1305,16 @@ impl DocStore {
                 let conflict = if let Some(left) = left.and_then(|i| self.type_arena.items.get(i)) {
                     left.right
                 } else if let Some(parent_sub) = &this.parent_sub {
-                    // The map stores the winning tail; conflict
-                    // scanning without a left neighbor must start at
-                    // the chain head.
-                    self.type_arena[parent]
-                        .map_get(parent_sub)
-                        .and_then(|item| self.head(*item))
+                    self.type_arena[parent].map_head(parent_sub)
                 } else {
                     self.type_arena[parent].start
                 };
 
                 // The scan fails only when the list of its candidates is
-                // full; nothing of this item is linked yet, as when the
-                // timeline or the arena refuse it below.
-                left = scan_conflict_left(
+                // full or the remote step budget is exhausted; nothing of this
+                // item is linked yet, as when the timeline or the arena refuse
+                // it below.
+                let (new_left, scanned_steps) = match scan_conflict_left(
                     self.candidates_limit(),
                     ConflictItem {
                         id: this.id,
@@ -1038,20 +1333,30 @@ impl DocStore {
                     },
                     |item| self.type_arena.items.get(*item).and_then(|item| item.right),
                     |id| self.get_node_id(id),
-                )?;
+                ) {
+                    Ok(res) => res,
+                    Err(err) => {
+                        Self::save_item_content(recover_content, &mut this);
+                        return Err(err);
+                    }
+                };
+                if self.remote_steps.remaining != usize::MAX {
+                    self.remote_steps.remaining = self.remote_steps.remaining.saturating_sub(scanned_steps);
+                }
+                left = new_left;
             }
 
             let right = if let Some(left) = left {
                 self.type_arena.items.get(left).expect("left neighbor").right
             } else if let Some(ref key) = this.parent_sub {
-                self.type_arena[parent].map_get(key).and_then(|i| self.head(*i))
+                self.type_arena[parent].map_head(key)
             } else {
                 self.type_arena[parent].start
             };
             this.left = left;
             this.right = right;
             let id = this.id;
-            let len = this.len;
+            let len = rem_len;
             let key = this.parent_sub.clone();
             let child = if let Content::Type(child) = this.content {
                 Some(child)
@@ -1064,16 +1369,42 @@ impl DocStore {
                 Content::Doc(doc) => Some(doc.guid.clone()),
                 _ => None,
             };
+            // What linking the item does besides making it the neighbour
+            // of its neighbours is `decide_integrate_link` of `y-octo-core`:
+            // the first item of a list, the last value of a map key (the
+            // one before it is deleted), an item that is deleted as it is
+            // linked, the length of its list.
+            let plan = decide_integrate_link(
+                left.is_some(),
+                right.is_some(),
+                key.is_some(),
+                parent_deleted,
+                countable,
+            );
+            if let (true, Some(left)) = (plan.delete_prev_map_winner, left)
+                && let Err(err) = self.precharge_delete_item(left)
+            {
+                Self::save_item_content(recover_content, &mut this);
+                return Err(err);
+            }
+            if len == 0 {
+                return Err(JwstCodecError::IncompleteDocument("zero-length struct".into()));
+            }
+            self.check_append(id, len)?;
+            self.type_arena.items.check_capacity(1)?;
             let prepared = if let Some(child_ty) = child
                 && self.type_arena[child_ty].preliminary.is_some()
             {
-                self.check_append(id, len)?;
                 Some(self.prepare_preliminary(child_ty, id, len)?)
             } else {
                 None
             };
-            if len == 0 {
-                return Err(JwstCodecError::IncompleteDocument("zero-length struct".into()));
+            // Only split `this.content` after every step-budget and capacity
+            // check has passed, so a step-budget refusal returns `this.content`
+            // intact without cloning.
+            if offset > 0 {
+                let right_content = this.content.split_in_place_with_len(this.len, offset)?;
+                this.replace_content_with_len(right_content, len);
             }
             let idx = match self.items.entry(id.client) {
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
@@ -1108,18 +1439,6 @@ impl DocStore {
                 self.type_arena[parent].has_formatting = true;
                 self.has_formatted_text = true;
             }
-            // What linking the item does besides making it the neighbour
-            // of its neighbours is `decide_integrate_link` of `y-octo-core`:
-            // the first item of a list, the last value of a map key (the
-            // one before it is deleted), an item that is deleted as it is
-            // linked, the length of its list.
-            let plan = decide_integrate_link(
-                left.is_some(),
-                right.is_some(),
-                key.is_some(),
-                parent_deleted,
-                countable,
-            );
             if let Some(left) = left {
                 self.type_arena.items.get_mut(left).expect("left neighbor").right = Some(idx);
             }
@@ -1129,8 +1448,8 @@ impl DocStore {
             if let Some(right) = right {
                 self.type_arena.items.get_mut(right).expect("right neighbor").left = Some(idx);
             }
-            if let (true, Some(key)) = (plan.set_map_winner, &key) {
-                self.type_arena[parent].map_set(key.clone(), Some(idx));
+            if let Some(key) = &key {
+                self.type_arena[parent].map_insert_link(key.clone(), Some(idx), left.is_some(), right.is_some());
             }
             if let (true, Some(left)) = (plan.delete_prev_map_winner, left) {
                 self.delete_item(left, Some(parent));
@@ -1155,7 +1474,7 @@ impl DocStore {
             }
             Ok(Some(idx))
         } else {
-            self.add_node(Node::new_gc(this.id, this.len()))?;
+            self.add_node(Node::new_gc(this.id, rem_len))?;
             Ok(None)
         }
     }
@@ -1168,6 +1487,7 @@ impl DocStore {
         }
     }
 
+    #[cfg(test)]
     fn head(&self, mut cursor: ItemRef) -> ItemRef {
         while let Some(left) = cursor
             .and_then(|i| self.type_arena.items.get(i))
@@ -1185,11 +1505,14 @@ impl DocStore {
         {
             ScanLimit {
                 candidates: self.scan_limit,
+                step_budget: self.remote_steps.remaining,
             }
         }
         #[cfg(not(test))]
         {
-            ScanLimit::default()
+            ScanLimit {
+                step_budget: self.remote_steps.remaining,
+            }
         }
     }
 
@@ -1217,6 +1540,54 @@ impl DocStore {
             left: item.left.map(ItemIdx::core_slot),
             right: item.right.map(ItemIdx::core_slot),
         }
+    }
+
+    /// Read-only pre-charge for [`Self::delete_item_inner`] when `idx` carries
+    /// a live nested type subtree, charging one remote step per descendant
+    /// before any state mutation so budget exhaustion never leaves a partially
+    /// deleted subtree. Borrows map iterators directly from `type_arena` so
+    /// even huge maps incur zero per-key heap allocation before cutting off.
+    fn precharge_delete_item(&mut self, idx: ItemIdx) -> JwstCodecResult {
+        if self.remote_steps.remaining == usize::MAX {
+            return Ok(());
+        }
+        let type_arena = &self.type_arena;
+        let rem = &mut self.remote_steps.remaining;
+        let Some(item) = type_arena.items.get(idx) else {
+            return Ok(());
+        };
+        if item.deleted() {
+            return Ok(());
+        }
+        let Content::Type(root_ty) = item.content else {
+            return Ok(());
+        };
+        let mut stack = vec![(type_arena[root_ty].start, type_arena[root_ty].map_chain_values())];
+        while let Some((cursor, map_values)) = stack.last_mut() {
+            let next = if let Some(cur) = *cursor {
+                *cursor = type_arena.items.get(cur).expect("child").right;
+                Some(cur)
+            } else if let Some(iter) = map_values.as_mut() {
+                iter.next().and_then(|chain| chain.tail)
+            } else {
+                None
+            };
+            let Some(child) = next else {
+                stack.pop();
+                continue;
+            };
+            if *rem == 0 {
+                return Err(too_many_integration_steps());
+            }
+            *rem -= 1;
+            let child_item = type_arena.items.get(child).expect("child");
+            if !child_item.deleted()
+                && let Content::Type(nested) = child_item.content
+            {
+                stack.push((type_arena[nested].start, type_arena[nested].map_chain_values()));
+            }
+        }
+        Ok(())
     }
 
     pub fn delete_item(&mut self, idx: ItemIdx, parent: Option<TypeIdx>) {
@@ -1378,6 +1749,7 @@ impl DocStore {
         }
         let mut clock = effective_start;
         while clock < range.end {
+            self.charge_remote_step()?;
             let Some((node, found_pos)) = self
                 .items
                 .get(&client)
@@ -1389,6 +1761,7 @@ impl DocStore {
             if !node.deleted()
                 && let Some(idx) = node.as_item()
             {
+                self.precharge_delete_item(idx)?;
                 // An earlier carrier may already have deleted this entire item.
                 if range.end < end {
                     self.split_node_at(node, found_pos, range.end - node.clock(), true)?;
@@ -2240,7 +2613,7 @@ impl DocStore {
             if let Some(key) = key
                 && parent.map_get(&key) == Some(&Some(r))
             {
-                parent.map_set(key, Some(l));
+                parent.map_set_tail(key, Some(l));
             }
         }
         types.items.retire(r);
@@ -2336,7 +2709,7 @@ impl DocStore {
                         item.id.client == head_id.client && item.id.clock > head_id.clock && item.id.clock < end_clock
                     });
                 if is_in_merged_tail {
-                    types[parent_ty].map_set(key, Some(head));
+                    types[parent_ty].map_set_tail(key, Some(head));
                 }
             }
             let (parent_ref, items) = types.type_and_items(parent_ty);
@@ -2741,9 +3114,7 @@ impl DocStore {
             if let Content::String(s) = &mut item0.content {
                 let cut_byte = s.len() - len as usize;
                 s.truncate(cut_byte);
-                if s.capacity() > s.len().saturating_mul(2).max(64) {
-                    s.shrink_to_fit();
-                }
+                shrink_string_into_new(s);
             } else {
                 unreachable!("checked above");
             }
@@ -2762,9 +3133,7 @@ impl DocStore {
                 let cut_byte = item0_str.len() - len as usize;
                 tomb_str.insert_str(0, &item0_str[cut_byte..]);
                 item0_str.truncate(cut_byte);
-                if item0_str.capacity() > item0_str.len().saturating_mul(2).max(64) {
-                    item0_str.shrink_to_fit();
-                }
+                shrink_string_into_new(item0_str);
             } else {
                 unreachable!("checked above");
             }

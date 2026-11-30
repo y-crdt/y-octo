@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use y_octo::{ReadDoc, ReadLimits, ReadValue};
+use y_octo::{Doc, ReadDoc, ReadLimits, ReadValue, merge_updates_v1_with_limits};
 
 /// Values visited per document, so deep or wide documents cannot time out.
 const MAX_VISITS: usize = 4_096;
@@ -75,7 +75,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(!doc.is_incomplete());
         project(doc);
     }
-    let partial = ReadDoc::from_update_v1_with_limits(data, limits);
+    let partial = ReadDoc::from_update_v1_with_limits(data, limits.clone());
     assert!(!matches!(partial, Err(y_octo::ReadError::IncompleteSnapshot(_))));
     if let Ok(doc) = &partial {
         project(doc);
@@ -86,4 +86,16 @@ fuzz_target!(|data: &[u8]| {
             assert!(full.is_err());
         }
     }
+    let _ = merge_updates_v1_with_limits([data], &limits);
+    if data.len() >= 4 {
+        let split1 = 1 + (usize::from(data[0]) % (data.len() - 2));
+        let rest = &data[split1..];
+        let split2 = usize::from(data[0] >> 4) % (rest.len() + 1);
+        if split2 > 0 && split2 < rest.len() {
+            let _ = merge_updates_v1_with_limits([&data[..split1], &rest[..split2], &rest[split2..]], &limits);
+        } else {
+            let _ = merge_updates_v1_with_limits([&data[..split1], rest], &limits);
+        }
+    }
+    let _ = Doc::try_from_binary_v1_with_limits(data, &limits);
 });

@@ -25,11 +25,15 @@ pub struct ReadLimits {
     pub max_content_bytes: usize,
 }
 
+impl ReadLimits {
+    pub(crate) const DEFAULT_MAX_STRUCTS: usize = 2_000_000;
+}
+
 impl Default for ReadLimits {
     fn default() -> Self {
         Self {
             max_input_bytes: 1 << 30,
-            max_structs: 2_000_000,
+            max_structs: Self::DEFAULT_MAX_STRUCTS,
             max_clients: 100_000,
             max_collection_entries: 10_000_000,
             max_any_depth: crate::Any::DEFAULT_MAX_DEPTH,
