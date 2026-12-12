@@ -30,7 +30,9 @@ pub use awareness::{Awareness, AwarenessEvent};
 pub use codec::*;
 pub use common::*;
 pub(crate) use document::subdocument;
-pub use document::{Doc, DocOptions, LocalUpdate, revert_update_v1};
+pub use document::{
+    Doc, DocOptions, LocalUpdate, revert_update_v1, revert_update_v1_with_max_remote_integration_steps,
+};
 #[cfg(feature = "debug")]
 pub use document::{DocMemoryLayout, memory_layout, profiling_counters, reset_profiling_counters};
 pub use hasher::ClientMap;

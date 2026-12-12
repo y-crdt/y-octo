@@ -154,6 +154,8 @@ impl Map {
         self._id()
     }
 
+    /// Sets `key` to `value`. An [`Any::Array`](crate::Any::Array) is one
+    /// array value, as in Yjs `map.set`.
     #[inline(always)]
     pub fn insert<V: Into<Value>>(&mut self, key: String, value: V) -> JwstCodecResult {
         self._insert(key, value)

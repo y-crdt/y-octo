@@ -850,6 +850,26 @@ impl Doc {
     ///   refused for room or step budget waits with the rest and is applied by
     ///   the first update after there is room or budget. One refused for what
     ///   it is is dropped, alone: it would be refused again with every update.
+    ///
+    /// # After an error
+    ///
+    /// The structs and deletions applied before the error are committed. They
+    /// can include structs that waited in the document before the call and
+    /// that this update let in. [Doc::get_state_vector] counts the structs
+    /// (it counts contiguous struct clocks, not deletions).
+    ///
+    /// A caller that persists or forwards remote updates must persist or
+    /// forward the updates of the commits the call made, which [Doc::subscribe]
+    /// delivers like those of any commit, before it asks a peer for a diff
+    /// from the new state vector: the diff leaves out the structs the state
+    /// vector counts. The bytes passed to the call do not replace those
+    /// commits, because they do not hold the structs that waited. Only a log
+    /// of every update applied, those that waited included, or a snapshot of
+    /// the document holds as much.
+    ///
+    /// [JwstCodecError::is_integration_step_budget] tells an exhausted step
+    /// budget. Applying the same update again with a higher budget finishes
+    /// it: what is in the document already is skipped.
     pub fn apply_update(&mut self, update: Update) -> JwstCodecResult {
         self.apply_update_with_origin(update, None)
     }
@@ -1748,7 +1768,28 @@ fn delete_set_covers(outer: &DeleteSet, inner: &DeleteSet) -> bool {
 /// snapshots with unresolved pending dependencies, inverted/diverged
 /// histories (`target > current`), or delete sets in `target_snapshot` not
 /// covered by `current_snapshot` with [`JwstCodecError::IncompleteDocument`].
+///
+/// Integrating the snapshots uses [`Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS`]
+/// remote integration steps at most; see
+/// [`revert_update_v1_with_max_remote_integration_steps`].
 pub fn revert_update_v1(current_snapshot: &[u8], target_snapshot: &[u8]) -> JwstCodecResult<Vec<u8>> {
+    revert_update_v1_with_max_remote_integration_steps(
+        current_snapshot,
+        target_snapshot,
+        Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS,
+    )
+}
+
+/// [`revert_update_v1`] with a remote integration step budget of `max_steps`
+/// for each of the two snapshot integrations it makes. Pass `usize::MAX` for
+/// trusted snapshots of any size. An exhausted budget returns an error for
+/// which [`JwstCodecError::is_integration_step_budget`] is `true`; nothing is
+/// written anywhere.
+pub fn revert_update_v1_with_max_remote_integration_steps(
+    current_snapshot: &[u8],
+    target_snapshot: &[u8],
+    max_steps: usize,
+) -> JwstCodecResult<Vec<u8>> {
     let target_update = Update::decode_v1(target_snapshot)?;
     let current_update = Update::decode_v1(current_snapshot)?;
     let target_ds = target_update.delete_set.clone();
@@ -1771,7 +1812,8 @@ pub fn revert_update_v1(current_snapshot: &[u8], target_snapshot: &[u8]) -> Jwst
     let shadow_client = derive_revert_client(current_snapshot, target_snapshot, &used_clients);
     let mut shadow = DocOptions::from_identity(shadow_client, "revert".into())
         .auto_gc(false)
-        .build();
+        .build()
+        .with_max_remote_integration_steps(max_steps);
     shadow.apply_update(target_update)?;
     if shadow.has_pending_updates() {
         return Err(JwstCodecError::IncompleteDocument(

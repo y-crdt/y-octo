@@ -1660,3 +1660,71 @@ fn undo_exact_pop_clocks_differential_property() {
         run_diff_round(3819, 250, false);
     }
 }
+
+/// A list batch of plain values and binaries goes in as several structs: a
+/// batch the document has no room for is refused before its first part, as
+/// one `ContentAny` would be.
+#[test]
+fn refused_list_batch_writes_nothing() {
+    type Write = fn(&Doc, &Array, Any) -> JwstCodecResult;
+    let writes: [(&str, Write); 4] = [
+        ("Array::push", |_, array, batch| array.clone().push(batch)),
+        ("Array::insert", |_, array, batch| array.clone().insert(1, batch)),
+        ("ArrayWrite::push", |doc, array, batch| {
+            doc.transact_mut(None, |tx| tx.array(array)?.push(batch))
+        }),
+        ("ArrayWrite::insert", |doc, array, batch| {
+            doc.transact_mut(None, |tx| tx.array(array)?.insert(1, batch))
+        }),
+    ];
+    // one clock left for client 1, or one slot left in the item arena
+    type Limit = fn(&mut Doc);
+    let limits: [(&str, Limit); 2] = [
+        ("clock", |doc| {
+            doc.store
+                .write()
+                .unwrap()
+                .add_node(Node::new_gc(Id::new(1, 0), u64::MAX - 1))
+                .unwrap();
+        }),
+        ("slots", |doc| leave_slots(doc, 1)),
+    ];
+    for (write_name, write) in writes {
+        for (limit_name, limit) in limits {
+            let context = format!("{write_name} {limit_name}");
+            let mut doc = Doc::with_client(1);
+            // ["a", "b"] from another client, so that the client 1 timeline is
+            // empty and inserting at 1 cuts its struct
+            let peer = Doc::with_client(2);
+            let mut start = peer.get_or_create_array("a").unwrap();
+            start.push(Any::Array(vec!["a".into(), "b".into()])).unwrap();
+            doc.apply_update_from_binary_v1(peer.encode_update_v1().unwrap())
+                .unwrap();
+            let array = doc.get_or_create_array("a").unwrap();
+            limit(&mut doc);
+
+            let before = (
+                serde_json::to_value(&array).unwrap(),
+                doc.get_state_vector(),
+                doc.encode_update_v1().unwrap(),
+            );
+            let events = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+            let sink = events.clone();
+            let _subscription = doc.subscribe(move |_| *sink.lock().unwrap() += 1);
+
+            let batch = Any::Array(vec![Any::Integer(1), Any::Binary(vec![65])]);
+            assert!(write(&doc, &array, batch).is_err(), "{context}");
+            assert_eq!(
+                (
+                    serde_json::to_value(&array).unwrap(),
+                    doc.get_state_vector(),
+                    doc.encode_update_v1().unwrap()
+                ),
+                before,
+                "{context}"
+            );
+            assert_eq!(*events.lock().unwrap(), 0, "{context}");
+            restore_slots(&doc);
+        }
+    }
+}

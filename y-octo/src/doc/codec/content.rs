@@ -57,21 +57,13 @@ pub(crate) enum Content {
     Doc(Box<DocContent>),
 }
 
+/// One value, as Yjs stores a map value, an XML attribute or one array
+/// element: an array stays a single value.
 impl From<Any> for Content {
     fn from(value: Any) -> Self {
         match value {
-            Any::Undefined
-            | Any::Null
-            | Any::Integer(_)
-            | Any::Float32(_)
-            | Any::Float64(_)
-            | Any::BigInt64(_)
-            | Any::False
-            | Any::True
-            | Any::String(_)
-            | Any::Object(_) => Content::Any(vec![value; 1]),
-            Any::Array(v) => Content::Any(v),
             Any::Binary(b) => Content::Binary(b),
+            value => Content::Any(vec![value]),
         }
     }
 }

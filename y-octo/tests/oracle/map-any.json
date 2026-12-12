@@ -1,0 +1,195 @@
+{
+  "yjs_version": "13.6.33",
+  "shapes": {
+    "scalar": 1,
+    "empty": [],
+    "single": [1],
+    "pair": [1, "two"],
+    "nested": [[1], [2]],
+    "object": {
+      "o": [1]
+    },
+    "records": [
+      {
+        "id": "c1"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "slot": "map",
+      "shape": "scalar",
+      "hex": "010101002801016d0176017d0100"
+    },
+    {
+      "slot": "map",
+      "shape": "empty",
+      "hex": "010101002801016d017601750000"
+    },
+    {
+      "slot": "map",
+      "shape": "single",
+      "hex": "010101002801016d01760175017d0100"
+    },
+    {
+      "slot": "map",
+      "shape": "pair",
+      "hex": "010101002801016d01760175027d01770374776f00"
+    },
+    {
+      "slot": "map",
+      "shape": "nested",
+      "hex": "010101002801016d017601750275017d0175017d0200"
+    },
+    {
+      "slot": "map",
+      "shape": "object",
+      "hex": "010101002801016d0176017601016f75017d0100"
+    },
+    {
+      "slot": "map",
+      "shape": "records",
+      "hex": "010101002801016d017601750176010269647702633100"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "scalar",
+      "hex": "010201002701016d016e01280001000176017d0100"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "empty",
+      "hex": "010201002701016d016e0128000100017601750000"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "single",
+      "hex": "010201002701016d016e012800010001760175017d0100"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "pair",
+      "hex": "010201002701016d016e012800010001760175027d01770374776f00"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "nested",
+      "hex": "010201002701016d016e0128000100017601750275017d0175017d0200"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "object",
+      "hex": "010201002701016d016e01280001000176017601016f75017d0100"
+    },
+    {
+      "slot": "nested_map",
+      "shape": "records",
+      "hex": "010201002701016d016e0128000100017601750176010269647702633100"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "scalar",
+      "hex": "0102010007010178030170280001000161017d0100"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "empty",
+      "hex": "010201000701017803017028000100016101750000"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "single",
+      "hex": "01020100070101780301702800010001610175017d0100"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "pair",
+      "hex": "01020100070101780301702800010001610175027d01770374776f00"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "nested",
+      "hex": "010201000701017803017028000100016101750275017d0175017d0200"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "object",
+      "hex": "0102010007010178030170280001000161017601016f75017d0100"
+    },
+    {
+      "slot": "xml_attribute",
+      "shape": "records",
+      "hex": "010201000701017803017028000100016101750176010269647702633100"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "scalar",
+      "hex": "0102010007010178030170280001000161017d0100"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "empty",
+      "hex": "010201000701017803017028000100016101750000"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "single",
+      "hex": "01020100070101780301702800010001610175017d0100"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "pair",
+      "hex": "01020100070101780301702800010001610175027d01770374776f00"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "nested",
+      "hex": "010201000701017803017028000100016101750275017d0175017d0200"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "object",
+      "hex": "0102010007010178030170280001000161017601016f75017d0100"
+    },
+    {
+      "slot": "new_xml_attribute",
+      "shape": "records",
+      "hex": "010201000701017803017028000100016101750176010269647702633100"
+    },
+    {
+      "slot": "array_element",
+      "shape": "scalar",
+      "hex": "0101010008010161017d0100"
+    },
+    {
+      "slot": "array_element",
+      "shape": "empty",
+      "hex": "010101000801016101750000"
+    },
+    {
+      "slot": "array_element",
+      "shape": "single",
+      "hex": "01010100080101610175017d0100"
+    },
+    {
+      "slot": "array_element",
+      "shape": "pair",
+      "hex": "01010100080101610175027d01770374776f00"
+    },
+    {
+      "slot": "array_element",
+      "shape": "nested",
+      "hex": "010101000801016101750275017d0175017d0200"
+    },
+    {
+      "slot": "array_element",
+      "shape": "object",
+      "hex": "0101010008010161017601016f75017d0100"
+    },
+    {
+      "slot": "array_element",
+      "shape": "records",
+      "hex": "010101000801016101750176010269647702633100"
+    }
+  ]
+}

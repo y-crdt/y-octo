@@ -189,6 +189,7 @@ pub struct TypeStatus {
 /// (parent mounted before children).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionValue {
+    /// One plain value: an array is one map value or one array element.
     Any(Any),
     Map(Vec<(String, SessionValue)>),
     Array(Vec<SessionValue>),
@@ -980,11 +981,26 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
     ///   true`) that the host should broadcast to peers.
     ///
     /// If integration fails partway through (for example on remote step budget
-    /// exhaustion), any already-committed `RemoteSync` / `FormattingCleanup`
-    /// commits are retained inside the session. Call
-    /// [`DocSession::drain_unclaimed_commits`] immediately after an error to
-    /// broadcast them, or let the next successful `apply_update_v1*` call
-    /// prepend them in strict revision order.
+    /// exhaustion, see [`JwstCodecError::is_integration_step_budget`]), what
+    /// was applied before the error is committed: part of this update, and
+    /// structs that waited in the session before the call and that this update
+    /// let in. The session's state vector counts those structs (it counts
+    /// contiguous struct clocks, not deletions). Those `RemoteSync` /
+    /// `FormattingCleanup` commits are retained inside the session; the next
+    /// successful `apply_update_v1*` call prepends them in strict revision
+    /// order.
+    ///
+    /// A caller that persists or broadcasts remote updates must, after an
+    /// error and before it asks a peer for a diff from the new state vector,
+    /// call [`DocSession::drain_unclaimed_commits`] and persist or broadcast
+    /// the `update` of each commit, cleanup commits included: the diff leaves
+    /// out the structs the state vector counts. The bytes passed to the call
+    /// do not replace those commits, because they do not hold the structs that
+    /// waited. Only a log of every update applied, those that waited included,
+    /// or a snapshot of the document holds as much. Applying the same bytes
+    /// again with a higher budget
+    /// ([`DocSession::set_max_remote_integration_steps`]) finishes them: what
+    /// is in the document already is skipped.
     pub fn apply_update_v1(&mut self, bytes: &[u8]) -> JwstCodecResult<Vec<SessionCommit<M>>> {
         if self.active_tx.is_some() {
             return Err(JwstCodecError::OpenTransactionFrame);
@@ -998,10 +1014,9 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
     /// Decodes and applies a remote V1 update under explicit [`ReadLimits`]
     /// for both wire decoding and remote integration steps.
     ///
-    /// Partial-commit preservation matches [`DocSession::apply_update_v1`]:
-    /// call [`DocSession::drain_unclaimed_commits`] after an error, or let the
-    /// next successful `apply_update_v1*` call deliver them first in revision
-    /// order.
+    /// An error leaves the session as [`DocSession::apply_update_v1`] says,
+    /// and the caller does the same: drain the commits and persist or
+    /// broadcast their updates before it asks a peer for a diff.
     pub fn apply_update_v1_with_limits(
         &mut self,
         bytes: &[u8],

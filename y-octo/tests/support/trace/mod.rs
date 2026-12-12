@@ -70,9 +70,10 @@ fn any(v: &Json) -> Any {
         Json::Object(v) => Any::Object(Box::new(v.iter().map(|(k, v)| (k.clone(), any(v))).collect())),
     }
 }
-// Any::Array is the public insertion API's batch spelling. A trace operation
-// inserts one JSON value, so an array literal is one element in that batch.
-fn single_value(value: &Json) -> Value {
+// Any::Array is the batch spelling of the array insertion API. A trace
+// operation inserts one JSON value, so an array literal is one element in that
+// batch.
+fn single_element(value: &Json) -> Value {
     match any(value) {
         value @ Any::Array(_) => Value::from_vec(vec![value]),
         value => Value::Any(value),
@@ -445,14 +446,14 @@ impl ReplicaSet {
                         format: None,
                     },
                 ]))?,
-                ("array_insert", Value::Array(mut a)) => codec(a.insert(position, single_value(&step["value"])))?,
+                ("array_insert", Value::Array(mut a)) => codec(a.insert(position, single_element(&step["value"])))?,
                 ("array_remove", Value::Array(mut a)) => {
                     if len > 0 {
                         codec(a.remove(position, count))?;
                     }
                 }
                 ("map_insert", Value::Map(mut m)) => {
-                    codec(m.insert(step["key"].as_str().unwrap().into(), single_value(&step["value"])))?
+                    codec(m.insert(step["key"].as_str().unwrap().into(), any(&step["value"])))?
                 }
                 ("map_remove", Value::Map(mut m)) => m.remove(step["key"].as_str().unwrap()),
                 ("create", parent) => {

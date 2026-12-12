@@ -43,3 +43,13 @@ pub(crate) fn refused_for_room(error: &JwstCodecError) -> bool {
 pub(crate) fn refused_for_step_budget(error: &JwstCodecError) -> bool {
     matches!(error, JwstCodecError::IncompleteDocument(message) if message == TOO_MANY_INTEGRATION_STEPS)
 }
+
+impl JwstCodecError {
+    /// Whether a remote update exhausted the remote integration step budget
+    /// of the call ([crate::Doc::DEFAULT_MAX_REMOTE_INTEGRATION_STEPS] unless
+    /// configured). The structs and deletions applied before stay committed:
+    /// see [crate::Doc::apply_update] for what the caller does next.
+    pub fn is_integration_step_budget(&self) -> bool {
+        refused_for_step_budget(self)
+    }
+}

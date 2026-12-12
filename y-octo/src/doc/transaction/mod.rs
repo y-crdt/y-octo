@@ -825,9 +825,14 @@ impl<'doc> TransactionMut<'doc> {
         own(self.store_ref, &self.store, parent).expect("checked when the view was created")
     }
 
-    /// `value` as content for a type of this transaction's document.
+    /// `value` as one map value of a type of this transaction's document.
     fn new_content(&self, parent: &YTypeRef, value: Value) -> NewContent {
         NewContent::from_value(value, &parent.store)
+    }
+
+    /// `value` as list elements of a type of this transaction's document.
+    fn new_list_content(&self, parent: &YTypeRef, value: Value) -> ListContent {
+        ListContent::from_value(value, &parent.store)
     }
 
     /// Steps 1 to 6 of the commit pipeline, under the write lock.
@@ -1652,15 +1657,16 @@ impl ArrayWrite<'_, '_> {
     }
 
     pub fn insert<V: Into<Value>>(&mut self, index: u64, value: V) -> JwstCodecResult {
-        let content = self.tx.new_content(self.parent, value.into());
-        self.tx
-            .with_type(self.parent, |store, ty| list_insert(store, ty, index, content))
+        let content = self.tx.new_list_content(self.parent, value.into());
+        self.tx.with_type(self.parent, |store, ty| {
+            list_insert_elements(store, ty, Some(index), content)
+        })
     }
 
     pub fn push<V: Into<Value>>(&mut self, value: V) -> JwstCodecResult {
-        let content = self.tx.new_content(self.parent, value.into());
+        let content = self.tx.new_list_content(self.parent, value.into());
         self.tx
-            .with_type(self.parent, |store, ty| list_push(store, ty, content))
+            .with_type(self.parent, |store, ty| list_insert_elements(store, ty, None, content))
     }
 
     pub fn remove(&mut self, index: u64, len: u64) -> JwstCodecResult {
@@ -1736,9 +1742,10 @@ impl XMLFragmentWrite<'_, '_> {
     }
 
     pub fn insert<V: Into<Value>>(&mut self, index: u64, value: V) -> JwstCodecResult {
-        let content = self.tx.new_content(self.parent, value.into());
-        self.tx
-            .with_type(self.parent, |store, ty| list_insert(store, ty, index, content))
+        let content = self.tx.new_list_content(self.parent, value.into());
+        self.tx.with_type(self.parent, |store, ty| {
+            list_insert_elements(store, ty, Some(index), content)
+        })
     }
 
     pub fn push<V: Into<Value>>(&mut self, value: V) -> JwstCodecResult {
@@ -1866,9 +1873,10 @@ impl XMLElementWrite<'_, '_> {
     }
 
     pub fn insert<V: Into<Value>>(&mut self, index: u64, value: V) -> JwstCodecResult {
-        let content = self.tx.new_content(self.parent, value.into());
-        self.tx
-            .with_type(self.parent, |store, ty| list_insert(store, ty, index, content))
+        let content = self.tx.new_list_content(self.parent, value.into());
+        self.tx.with_type(self.parent, |store, ty| {
+            list_insert_elements(store, ty, Some(index), content)
+        })
     }
 
     pub fn push<V: Into<Value>>(&mut self, value: V) -> JwstCodecResult {

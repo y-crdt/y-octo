@@ -1267,8 +1267,7 @@ impl Update {
     /// }
     /// let source = DocOptions::from_identity(1, "deep".into()).build();
     /// let mut map = source.get_or_create_map("root").unwrap();
-    /// // the entry's `ContentAny` holds the single value `deep`
-    /// map.insert("deep".into(), Any::Array(vec![deep.clone()])).unwrap();
+    /// map.insert("deep".into(), deep.clone()).unwrap();
     /// let bytes = source.encode_update_v1().unwrap();
     ///
     /// let mut doc = DocOptions::from_identity(2, "deep".into()).build();

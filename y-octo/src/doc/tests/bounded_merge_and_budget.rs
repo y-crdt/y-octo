@@ -946,11 +946,9 @@ fn apply_update_from_binary_v1_with_origin_and_limits_drops_origin_outside_lock(
     assert!(ran.load(Ordering::SeqCst));
 }
 
-#[test]
-fn pending_flush_budget_exhaustion_preserves_and_completes_on_retry() {
-    // 1. Pending structs waiting on (1, 0): 40 YATA conflict pairs (~1600
-    //    steps).
-    let pairs = 40usize;
+/// `pairs` YATA conflict pairs of clients 1 and 2 that wait for the struct
+/// `(1, 0)` (`single_string_update(1, 0, "t", "0")` brings it).
+fn pending_yata_update(pairs: usize) -> Vec<u8> {
     let mut enc = RawEncoder::default();
     enc.write_var_u64(2).unwrap();
     // Client 1: clocks 1..=(pairs + 1) (missing clock 0)
@@ -980,7 +978,14 @@ fn pending_flush_budget_exhaustion_preserves_and_completes_on_retry() {
         enc.write_var_string("y").unwrap();
     }
     enc.write_var_u64(0).unwrap();
-    let pending_yata = enc.into_inner();
+    enc.into_inner()
+}
+
+#[test]
+fn pending_flush_budget_exhaustion_preserves_and_completes_on_retry() {
+    // 1. Pending structs waiting on (1, 0): 40 YATA conflict pairs (~1600
+    //    steps).
+    let pending_yata = pending_yata_update(40);
     let unblock = single_string_update(1, 0, "t", "0");
     let unrelated = single_string_update(9, 0, "u", "ok");
 
@@ -2043,4 +2048,86 @@ fn split_deletes_of_long_runs_keep_mappings_bounded() {
             "n={n} any={any} mid={mid}: {before} mappings before, {after} after"
         );
     }
+}
+
+#[test]
+fn integration_step_budget_errors_are_recognized() {
+    let mut doc = DocOptions::from_identity(98, "budget".into())
+        .build()
+        .with_max_remote_integration_steps(500);
+    let error = doc.apply_update_from_binary_v1(yata_conflict_update(60)).unwrap_err();
+    assert!(error.is_integration_step_budget());
+
+    for other in [
+        JwstCodecError::IncompleteDocument("zero-length struct".into()),
+        JwstCodecError::IncompleteDocument("the document holds too many items".into()),
+        JwstCodecError::IndexOutOfBound(1),
+    ] {
+        assert!(!other.is_integration_step_budget(), "{other:?}");
+    }
+}
+
+#[test]
+fn revert_update_v1_takes_a_remote_integration_step_budget() {
+    // reverting the conflict update to the empty document integrates it into
+    // the shadow document
+    let current = yata_conflict_update(60);
+    let target = [0, 0];
+
+    let error = revert_update_v1_with_max_remote_integration_steps(&current, &target, 500).unwrap_err();
+    assert!(error.is_integration_step_budget());
+
+    let unbounded = revert_update_v1_with_max_remote_integration_steps(&current, &target, usize::MAX).unwrap();
+    assert_eq!(unbounded, revert_update_v1(&current, &target).unwrap());
+
+    // the revert empties the document
+    let mut doc = Doc::try_from_binary_v1(&current).unwrap();
+    doc.apply_update_from_binary_v1(&unbounded).unwrap();
+    assert!(doc.get_or_create_text("t").unwrap().to_string().is_empty());
+}
+
+/// An update refused for the step budget can let in structs that waited before
+/// it: they are committed with it, so the bytes of the refused update do not
+/// rebuild the document, the commits do.
+#[cfg(feature = "session")]
+#[test]
+fn refused_update_commits_what_waited_and_the_commits_rebuild_it() {
+    let pending_yata = pending_yata_update(40);
+    let unblock = single_string_update(1, 0, "t", "0");
+    let full = {
+        let mut doc = DocOptions::from_identity(50, "peer".into()).build();
+        doc.apply_update_from_binary_v1(&pending_yata).unwrap();
+        doc.apply_update_from_binary_v1(&unblock).unwrap();
+        doc
+    };
+    let text = |doc: &Doc| doc.get_or_create_text("t").unwrap().to_string();
+
+    let mut session: DocSession = DocSession::new(DocOptions::from_identity(51, "sess".into()), 0);
+    assert!(session.apply_update_v1(&pending_yata).unwrap().is_empty());
+    session.set_max_remote_integration_steps(200);
+    let error = session.apply_update_v1(&unblock).unwrap_err();
+    assert!(error.is_integration_step_budget());
+    let commits = session.drain_unclaimed_commits();
+    assert_eq!(commits.len(), 1);
+    let sv = StateVector::decode_v1(session.encode_state_vector_v1().unwrap()).unwrap();
+    assert_eq!(sv.get(&1), 42);
+    assert_eq!(sv.get(&2), 2);
+    let diff = full.encode_state_as_update_v1(&sv).unwrap();
+
+    // the refused bytes and the diff miss what waited before them
+    let mut from_bytes = DocOptions::from_identity(52, "bytes".into()).build();
+    from_bytes.apply_update_from_binary_v1(&unblock).unwrap();
+    from_bytes.apply_update_from_binary_v1(&diff).unwrap();
+    assert!(from_bytes.has_pending_updates());
+    assert_eq!(text(&from_bytes).len(), 1);
+
+    // the commits and the diff rebuild it
+    let mut from_commits = DocOptions::from_identity(53, "commits".into()).build();
+    for commit in &commits {
+        from_commits.apply_update_from_binary_v1(&commit.update).unwrap();
+    }
+    from_commits.apply_update_from_binary_v1(&diff).unwrap();
+    assert!(!from_commits.has_pending_updates());
+    assert_eq!(text(&from_commits), text(&full));
+    assert_eq!(text(&full).len(), 82);
 }
