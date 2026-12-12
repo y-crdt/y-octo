@@ -170,6 +170,23 @@ impl PreparedType {
 }
 
 impl DocStore {
+    /// [Self::check_local_insert] for the plain parts of one list batch,
+    /// inserted one after another at one position that cuts `split`: asked
+    /// before the first part, so the whole batch fits or none of it goes in.
+    pub(in crate::doc) fn check_local_batch(&self, contents: &[Content], split: Option<Id>) -> JwstCodecResult {
+        contents
+            .iter()
+            .try_fold(self.get_state(self.client()), |clock, content| {
+                clock.checked_add(content.clock_len())
+            })
+            .ok_or_else(|| JwstCodecError::IncompleteDocument("struct clock overflow".into()))?;
+        let extra_slots = usize::from(split.is_some());
+        self.type_arena
+            .items
+            .check_capacity(contents.len().saturating_add(extra_slots))?;
+        self.check_blocks(self.client(), contents.len(), &[split])
+    }
+
     /// Whether the document takes `content` as a new local item, with the
     /// items of the preliminary type it may carry, after the struct that
     /// holds `split` is cut there (`None`: the item goes between two

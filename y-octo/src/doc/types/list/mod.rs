@@ -211,29 +211,18 @@ pub(crate) trait ListType: AsInner<Inner = YTypeRef> {
         or_released(self.as_inner().read(|_, ty| ty.len))
     }
 
-    fn insert_at(&mut self, index: u64, content: impl Into<NewContent>) -> JwstCodecResult {
-        let content = content.into();
-        self.as_inner()
-            .write(|store, ty| list_insert(store, ty, index, content))
-    }
-
-    /// [ListType::insert_at] for a value given by a caller.
+    /// Inserts a value given by a caller at `index`.
     fn insert_value_at(&mut self, index: u64, value: Value) -> JwstCodecResult {
-        let content = NewContent::from_value(value, &self.as_inner().store);
-        self.insert_at(index, content)
+        let content = ListContent::from_value(value, &self.as_inner().store);
+        self.as_inner()
+            .write(|store, ty| list_insert_elements(store, ty, Some(index), content))
     }
 
     /// Appends a value given by a caller.
     fn push_value(&mut self, value: Value) -> JwstCodecResult {
-        let content = NewContent::from_value(value, &self.as_inner().store);
-        self.as_inner().write(|store, ty| {
-            if store.type_arena[ty].kind() == YTypeKind::Array {
-                list_push(store, ty, content)
-            } else {
-                let len = store.type_arena[ty].len;
-                list_insert(store, ty, len, content)
-            }
-        })
+        let content = ListContent::from_value(value, &self.as_inner().store);
+        self.as_inner()
+            .write(|store, ty| list_insert_elements(store, ty, None, content))
     }
 
     fn remove_at(&mut self, idx: u64, len: u64) -> JwstCodecResult {
@@ -247,6 +236,56 @@ pub(crate) trait ListType: AsInner<Inner = YTypeRef> {
 pub(crate) fn list_push(store: &mut DocStore, ty: TypeIdx, content: impl Into<NewContent>) -> JwstCodecResult {
     let len = store.type_arena[ty].len;
     list_insert_inner(store, ty, len, content.into(), true)
+}
+
+/// Inserts the elements of `content` at `index` of the list type `ty` of
+/// `store`, or appends them when `index` is `None` (past trailing tombstones
+/// for an array). An empty batch only checks `index`. The caller holds the
+/// store write lock.
+pub(crate) fn list_insert_elements(
+    store: &mut DocStore,
+    ty: TypeIdx,
+    mut index: Option<u64>,
+    content: ListContent,
+) -> JwstCodecResult {
+    let insert = |store: &mut DocStore, index: Option<u64>, content: NewContent| match index {
+        Some(index) => list_insert(store, ty, index, content),
+        None if store.type_arena[ty].kind() == YTypeKind::Array => list_push(store, ty, content),
+        None => {
+            let len = store.type_arena[ty].len;
+            list_insert(store, ty, len, content)
+        }
+    };
+    match content {
+        ListContent::One(content) => insert(store, index, content),
+        ListContent::Batch(batch) => {
+            let at = index.unwrap_or(store.type_arena[ty].len);
+            if at > store.type_arena[ty].len {
+                return Err(JwstCodecError::IndexOutOfBound(at));
+            }
+            if batch.len() > 1 {
+                // the whole batch fits before its first part goes in, as one
+                // `ContentAny` would
+                let items = &store.type_arena.items;
+                let split = find_pos(items, &store.type_arena[ty], at)
+                    .filter(|pos| pos.offset > 0)
+                    .and_then(|pos| {
+                        pos.left
+                            .and_then(|left| items.get(left))
+                            .map(|left| left.id + pos.offset)
+                    });
+                store.check_local_batch(&batch, split)?;
+            }
+            for content in batch {
+                let len = store.type_arena[ty].len;
+                insert(store, index, content.into())?;
+                if let Some(index) = &mut index {
+                    *index += store.type_arena[ty].len - len;
+                }
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Inserts `content` at `index` of the list type `ty` of `store`. The caller

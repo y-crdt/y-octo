@@ -1148,6 +1148,144 @@ for (const version of ["yjs-13-6-21", "yjs-13-6-33"]) {
     const lNested = { Identity: ls.getMapValue(lm, "nested").Text };
     assert.equal(ls.readTextLen(lNested), 3);
     ls.free();
+
+    // (g) Remote integration step budget API, sentinel/bounds & drainUnclaimedCommits
+    const bs = new api.DocSession(1701, "budget-wasm", {
+      maxRemoteIntegrationSteps: 12345,
+    });
+    assert.equal(bs.maxRemoteIntegrationSteps(), 12345);
+    assert.deepEqual(bs.drainUnclaimedCommits(), []);
+    // Infinity round-trips as Infinity; 0 and max finite 0xfffffffe (Number & BigInt) round-trip cleanly.
+    bs.setMaxRemoteIntegrationSteps(Infinity);
+    assert.equal(bs.maxRemoteIntegrationSteps(), Infinity);
+    bs.setMaxRemoteIntegrationSteps(0);
+    assert.equal(bs.maxRemoteIntegrationSteps(), 0);
+    bs.setMaxRemoteIntegrationSteps(0xfffffffe);
+    assert.equal(bs.maxRemoteIntegrationSteps(), 0xfffffffe);
+    bs.setMaxRemoteIntegrationSteps(0xfffffffen);
+    assert.equal(bs.maxRemoteIntegrationSteps(), 0xfffffffe);
+
+    // Set finite budget 5 and verify every out-of-range / non-safe-integer value throws RangeError
+    // without mutating the active budget.
+    bs.setMaxRemoteIntegrationSteps(5);
+    assert.equal(bs.maxRemoteIntegrationSteps(), 5);
+    for (const bad of [
+      0xffffffff,
+      0xffffffffn,
+      0x100000000,
+      0x100000000n,
+      0xfffffffffffffffen,
+      0xffffffffffffffffn,
+      Number.MAX_SAFE_INTEGER + 1,
+      2 ** 64,
+      1e25,
+      -1,
+      -1n,
+      1.5,
+      NaN,
+      -Infinity,
+      "5",
+      null,
+    ]) {
+      assert.throws(
+        () => bs.setMaxRemoteIntegrationSteps(bad),
+        RangeError,
+        `expected RangeError for ${String(bad)}`,
+      );
+    }
+    assert.equal(bs.maxRemoteIntegrationSteps(), 5);
+
+    // Remote update with 20 inserts exceeds active budget 5 (proving bad calls did not unlock it),
+    // commits partial prefix into unclaimed_commits, and raising budget + replaying finishes cleanly.
+    const ySrc = new Y.Doc();
+    ySrc.clientID = 1702;
+    const yTxt = ySrc.getText("t");
+    for (let i = 0; i < 20; i++) {
+      yTxt.insert(0, "a");
+    }
+    const yBytes = Y.encodeStateAsUpdate(ySrc);
+    assert.throws(() => bs.applyUpdateV1(yBytes), /integration step budget/);
+    const unclaimed = bs.drainUnclaimedCommits();
+    assert.equal(unclaimed.length, 1);
+    assert.equal(unclaimed[0].origin_kind, "RemoteSync");
+    assert.deepEqual(bs.drainUnclaimedCommits(), []);
+    bs.setMaxRemoteIntegrationSteps(64_000_000);
+    const replayCommits = bs.applyUpdateV1(yBytes);
+    assert.equal(replayCommits.length, 1);
+    const bt = { Identity: bs.ensureRoot("t", "Text") };
+    assert.equal(bs.readTextLen(bt), 20);
+    bs.free();
+
+    // (h) Direct raw Wasm opcode 57 boundary check: Rust dispatch_aligned must reject
+    //     finite values >= usize::MAX (0xffffffff, 0x100000000, 0xfffffffffffffffe) and preserve budget 5.
+    {
+      const rawInst = (await WebAssembly.instantiate(wasmBytes, {})).instance;
+      const rawExp = rawInst.exports;
+      const h = rawExp.session_create(1703n, 0, 1, 1, 0n);
+      assert.ok(h > 0);
+      const exec57 = (u64Val) => {
+        const ptr = rawExp.in_buf_ensure(16);
+        const dvRaw = new DataView(rawExp.memory.buffer);
+        dvRaw.setUint32(ptr, 57, true);
+        dvRaw.setBigUint64(ptr + 4, u64Val, true);
+        return rawExp.session_exec(h, 12);
+      };
+      const exec56 = () => {
+        const ptr = rawExp.in_buf_ensure(8);
+        const dvRaw = new DataView(rawExp.memory.buffer);
+        dvRaw.setUint32(ptr, 56, true);
+        assert.equal(rawExp.session_exec(h, 4), 1);
+        const outPtr = rawExp.out_buf_ptr();
+        return new DataView(rawExp.memory.buffer).getBigUint64(outPtr, true);
+      };
+      assert.equal(exec57(5n), 1);
+      assert.equal(exec56(), 5n);
+      for (const badRaw of [0xffffffffn, 0x100000000n, 0xfffffffffffffffen]) {
+        assert.equal(
+          exec57(badRaw),
+          0,
+          `raw opcode 57 must reject ${badRaw.toString(16)}`,
+        );
+        assert.equal(
+          exec56(),
+          5n,
+          "failed opcode 57 must preserve prior budget",
+        );
+      }
+      assert.equal(exec57(0xffffffffffffffffn), 1);
+      assert.equal(exec56(), 0xffffffffffffffffn);
+      rawExp.session_free(h);
+    }
+
+    // (i) Constructor validation failure must not leak a Wasm session handle slot.
+    {
+      const tmp = new api.DocSession(1704, "slot-probe", { undo: "disabled" });
+      const expectedSlot = tmp._handle;
+      tmp.free();
+      assert.throws(
+        () =>
+          new api.DocSession(1705, "bad-ctor-1", {
+            undo: "disabled",
+            maxRemoteIntegrationSteps: 0xffffffff,
+          }),
+        RangeError,
+      );
+      assert.throws(
+        () =>
+          new api.DocSession(1705, "bad-ctor-2", {
+            undo: "disabled",
+            maxRemoteIntegrationSteps: 2 ** 64,
+          }),
+        RangeError,
+      );
+      const ok = new api.DocSession(1705, "ok-ctor", { undo: "disabled" });
+      assert.equal(
+        ok._handle,
+        expectedSlot,
+        "failed DocSession constructor must not leak session slot",
+      );
+      ok.free();
+    }
   }
 
   console.log(

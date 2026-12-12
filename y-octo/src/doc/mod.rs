@@ -30,7 +30,9 @@ pub use awareness::{Awareness, AwarenessEvent};
 pub use codec::*;
 pub use common::*;
 pub(crate) use document::subdocument;
-pub use document::{Doc, DocOptions, LocalUpdate, revert_update_v1};
+pub use document::{
+    Doc, DocOptions, LocalUpdate, revert_update_v1, revert_update_v1_with_max_remote_integration_steps,
+};
 #[cfg(feature = "debug")]
 pub use document::{DocMemoryLayout, memory_layout, profiling_counters, reset_profiling_counters};
 pub use hasher::ClientMap;
@@ -41,7 +43,7 @@ pub use relative_position::{AbsolutePosition, RelativePosition};
 use smol_str::SmolStr;
 #[cfg(any(test, feature = "debug"))]
 pub(crate) use store::BlockRef;
-pub(crate) use store::{BlockKind, ClientBlocks, DocStore, ItemIdx, ItemSpace, Moved};
+pub(crate) use store::{BlockKind, ClientBlocks, DocStore, ItemIdx, ItemSpace, Moved, RemoteStepGuard};
 pub use transaction::{
     ArrayRead, ArrayWrite, ChangedType, CommitEvent, CommitSummary, IncomingUpdate, MapRead, MapWrite, Origin,
     Subscription, TextRead, TextWrite, Transaction, TransactionMut, XMLElementRead, XMLElementWrite, XMLFragmentRead,

@@ -51,16 +51,12 @@ impl WireContent {
         match self {
             Self::String(str) => Ok(Self::String(utf16_split_in_place(str, diff))),
             Self::Json(vec) => {
-                let right =
-                    vec.split_off(usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?);
-                vec.shrink_to_fit();
-                Ok(Self::Json(right))
+                let off = usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?;
+                Ok(Self::Json(vec_split_in_place(vec, off)))
             }
             Self::Any(vec) => {
-                let right =
-                    vec.split_off(usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?);
-                vec.shrink_to_fit();
-                Ok(Self::Any(right))
+                let off = usize::try_from(diff).map_err(|_| JwstCodecError::ContentSplitNotSupport(diff))?;
+                Ok(Self::Any(vec_split_in_place(vec, off)))
             }
             Self::Deleted(len) => {
                 let right = *len - diff;
@@ -134,6 +130,42 @@ impl WireContent {
                 Self::Type {
                     kind: ty.kind(),
                     name: super::content::type_wire_name(ty.kind(), ty.name()).map(str::to_owned),
+                }
+            }
+        })
+    }
+
+    /// Moves an owned [`Content`] back into [`WireContent`] without cloning
+    /// heap payloads (`String`, `Vec`, `Box`). Call before rolling back
+    /// `types` when recovering a `Content::Type`.
+    pub(crate) fn from_owned_content(
+        types: &TypeArena,
+        content: Content,
+        orig_type_name: Option<String>,
+    ) -> JwstCodecResult<Self> {
+        Ok(match content {
+            Content::Deleted(v) => Self::Deleted(v),
+            Content::Json(v) => Self::Json(v),
+            Content::Binary(v) => Self::Binary(v),
+            Content::String(v) => Self::String(v),
+            Content::Embed(v) => Self::Embed(v),
+            Content::Any(v) => Self::Any(v),
+            Content::Format(format) => Self::Format {
+                key: format.key,
+                value: Box::new(format.value),
+            },
+            Content::Doc(doc) => Self::Doc {
+                guid: doc.guid,
+                opts: Box::new(doc.opts),
+            },
+            Content::Type(ty) => {
+                let ty = types
+                    .get(ty)
+                    .ok_or(JwstCodecError::InvalidStructType("released y type"))?;
+                Self::Type {
+                    kind: ty.kind(),
+                    name: orig_type_name
+                        .or_else(|| super::content::type_wire_name(ty.kind(), ty.name()).map(str::to_owned)),
                 }
             }
         })

@@ -25,7 +25,7 @@ pub use doc::{
     UndoManager, UndoOptions, UndoOrigin, UndoScope, UndoStack, Update, Value, XMLElementRead, XMLElementWrite,
     XMLFragmentRead, XMLFragmentWrite, XMLHookRead, XMLHookWrite, XMLTextRead, XMLTextWrite, YTypeKind, diff_update_v1,
     encode_awareness_as_message, encode_state_vector_from_update_v1, encode_update_as_message, merge_updates_v1,
-    revert_update_v1,
+    merge_updates_v1_with_limits, revert_update_v1, revert_update_v1_with_max_remote_integration_steps,
     types::{
         array::Array,
         map::Map,

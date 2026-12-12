@@ -67,9 +67,10 @@ impl TypeArena {
             remap(&mut ty.start);
             remap(&mut ty.item);
             if let Some(map) = &mut ty.map {
-                map.retain(|_, link| {
-                    remap(link);
-                    link.is_some()
+                map.retain(|_, chain| {
+                    remap(&mut chain.head);
+                    remap(&mut chain.tail);
+                    chain.tail.is_some()
                 });
             }
             if let Some(markers) = &mut ty.markers {
@@ -171,19 +172,51 @@ impl TypeArena {
     /// stored type has a parent, so a type that is above `ty` is met within
     /// that many steps, however the types above `ty` loop
     /// (`DocKernel.walk_iff_reach` in `proofs/`).
+    #[cfg(test)]
     pub fn is_above(&self, inner: TypeIdx, ty: TypeIdx) -> bool {
+        let mut unlimited = usize::MAX;
+        self.is_above_budgeted(inner, ty, &mut unlimited)
+            .expect("unlimited parent walk cannot exhaust step budget")
+    }
+
+    /// Walks ancestors of `ty` to check whether `inner` is above it, charging
+    /// each parent-chain hop against `budget` when `*budget != usize::MAX`.
+    /// Fails with [TOO_MANY_INTEGRATION_STEPS] if the budget runs out before
+    /// the walk finishes.
+    pub fn is_above_budgeted(&self, inner: TypeIdx, ty: TypeIdx, budget: &mut usize) -> JwstCodecResult<bool> {
         let inner = inner.raw();
+        let unlimited = *budget == usize::MAX;
+        let mut steps_left = *budget;
         let mut remaining = self.slots.len();
         let mut ancestor = self.parent_of(ty);
         while let Some(current) = ancestor {
+            if !unlimited {
+                if steps_left == 0 {
+                    return Err(too_many_integration_steps());
+                }
+                steps_left -= 1;
+            }
             match parent_walk_step(inner, current.raw(), remaining) {
-                ParentWalkStep::Cycle => return true,
-                ParentWalkStep::Exhausted => return false,
+                ParentWalkStep::Cycle => {
+                    if !unlimited {
+                        *budget = steps_left;
+                    }
+                    return Ok(true);
+                }
+                ParentWalkStep::Exhausted => {
+                    if !unlimited {
+                        *budget = steps_left;
+                    }
+                    return Ok(false);
+                }
                 ParentWalkStep::Continue(rest) => remaining = rest,
             }
             ancestor = self.parent_of(current);
         }
-        false
+        if !unlimited {
+            *budget = steps_left;
+        }
+        Ok(false)
     }
 }
 

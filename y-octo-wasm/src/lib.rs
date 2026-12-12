@@ -1720,6 +1720,31 @@ fn dispatch_aligned(session: &mut DocSession<Vec<u8>>, input: &[u8], out: &mut V
             let stack_id = UndoStackId(r.read_u32()?);
             w.write_u32(u32::from(session.destroy_undo_stack(stack_id)?));
         }
+        56 => {
+            let steps = session.max_remote_integration_steps();
+            w.write_u64(if steps == usize::MAX { u64::MAX } else { steps as u64 });
+        }
+        57 => {
+            let raw = r.read_u64()?;
+            let steps = if raw == u64::MAX {
+                usize::MAX
+            } else {
+                usize::try_from(raw).ok().filter(|&s| s < usize::MAX).ok_or_else(|| {
+                    JwstCodecError::IncompleteDocument(
+                        "finite remote integration step budget exceeds platform limit".into(),
+                    )
+                })?
+            };
+            session.set_max_remote_integration_steps(steps);
+            w.write_u32(1);
+        }
+        58 => {
+            let commits = session.drain_unclaimed_commits();
+            w.write_u32(commits.len() as u32);
+            for c in &commits {
+                encode_commit(&mut w, c);
+            }
+        }
         _ => return Err(JwstCodecError::IncompleteDocument("unknown op".into())),
     }
     Ok(())

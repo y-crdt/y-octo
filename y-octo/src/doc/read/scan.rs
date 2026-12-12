@@ -258,11 +258,7 @@ impl<'a> decoder::Sink<'a> for ReadOnlySink<'a> {
     }
 
     fn finish(self) -> decoder::Result<Builder> {
-        let remaining_steps = self
-            .limits
-            .max_structs
-            .saturating_mul(super::INTEGRATION_STEPS_PER_STRUCT)
-            .max(super::MIN_INTEGRATION_STEPS);
+        let remaining_steps = super::integration_steps_for_max_structs(self.limits.max_structs);
         Ok(Builder {
             input: self.backing,
             nodes: self.nodes,

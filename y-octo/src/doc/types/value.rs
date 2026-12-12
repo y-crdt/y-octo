@@ -175,7 +175,7 @@ impl From<Content> for NewContent {
 }
 
 impl NewContent {
-    /// `value` as content for a type of the document `store`.
+    /// `value` as one value of a type of the document `store`.
     pub(crate) fn from_value(value: Value, store: &WeakStoreRef) -> Self {
         let ty = match value {
             Value::Any(any) => return Self::Local(Content::from(any)),
@@ -194,6 +194,49 @@ impl NewContent {
             Some(id) if ty.store.ptr_eq(store) => Self::Local(Content::Type(id)),
             _ => Self::Foreign,
         }
+    }
+}
+
+/// The elements a list insertion of a value adds, split as Yjs
+/// `typeListInsertGenerics` splits a batch.
+pub(crate) enum ListContent {
+    One(NewContent),
+    /// Runs of plain values as `ContentAny` and each binary as
+    /// `ContentBinary`, in order; none for an empty batch.
+    Batch(Vec<Content>),
+}
+
+impl ListContent {
+    /// `value` as list elements of a type of the document `store`: the
+    /// elements of an [Any::Array], otherwise `value` itself.
+    pub(crate) fn from_value(value: Value, store: &WeakStoreRef) -> Self {
+        match value {
+            Value::Any(Any::Array(values)) => Self::from_batch(values),
+            value => Self::One(NewContent::from_value(value, store)),
+        }
+    }
+
+    fn from_batch(values: Vec<Any>) -> Self {
+        if !values.is_empty() && !values.iter().any(|value| matches!(value, Any::Binary(_))) {
+            return Self::One(Content::Any(values).into());
+        }
+        let mut batch = Vec::new();
+        let mut run = Vec::new();
+        for value in values {
+            match value {
+                Any::Binary(bytes) => {
+                    if !run.is_empty() {
+                        batch.push(Content::Any(std::mem::take(&mut run)));
+                    }
+                    batch.push(Content::Binary(bytes));
+                }
+                value => run.push(value),
+            }
+        }
+        if !run.is_empty() {
+            batch.push(Content::Any(run));
+        }
+        Self::Batch(batch)
     }
 }
 

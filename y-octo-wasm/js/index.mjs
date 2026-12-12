@@ -824,16 +824,54 @@ export async function loadYOctoWasm(wasmBytes) {
     });
   }
 
+  const MAX_FINITE_REMOTE_STEPS_NUM = 0xfffffffe;
+  const MAX_FINITE_REMOTE_STEPS_BIG = 0xfffffffen;
+  const UNLIMITED_REMOTE_STEPS_SENTINEL = 0xffffffffffffffffn;
+
+  function encodeMaxRemoteIntegrationSteps(maxSteps) {
+    if (maxSteps === Infinity) {
+      return UNLIMITED_REMOTE_STEPS_SENTINEL;
+    }
+    if (typeof maxSteps === "bigint") {
+      if (maxSteps < 0n || maxSteps > MAX_FINITE_REMOTE_STEPS_BIG) {
+        throw new RangeError(
+          `maxSteps must be in 0..=${MAX_FINITE_REMOTE_STEPS_BIG} or Infinity`,
+        );
+      }
+      return maxSteps;
+    }
+    if (
+      typeof maxSteps === "number" &&
+      Number.isSafeInteger(maxSteps) &&
+      maxSteps >= 0 &&
+      maxSteps <= MAX_FINITE_REMOTE_STEPS_NUM
+    ) {
+      return BigInt(maxSteps);
+    }
+    throw new RangeError(
+      `maxSteps must be a safe integer in 0..=${MAX_FINITE_REMOTE_STEPS_NUM}, BigInt in 0n..=${MAX_FINITE_REMOTE_STEPS_BIG}n, or Infinity`,
+    );
+  }
+
   class DocSession {
     constructor(
       clientId,
       guid,
-      { gc = true, captureTimeoutMs = 500, undo = "global" } = {},
+      {
+        gc = true,
+        captureTimeoutMs = 500,
+        undo = "global",
+        maxRemoteIntegrationSteps = undefined,
+      } = {},
     ) {
       const undoMode = UNDO_MODE_MAP[undo];
       if (undoMode === undefined) {
         throw new Error(`Invalid undo mode: ${undo}`);
       }
+      const initialMaxSteps =
+        maxRemoteIntegrationSteps !== undefined
+          ? encodeMaxRemoteIntegrationSteps(maxRemoteIntegrationSteps)
+          : undefined;
       const cid = BigInt(clientId);
       const gcFlag = gc ? 1 : 0;
       const timeout = BigInt(captureTimeoutMs);
@@ -846,6 +884,14 @@ export async function loadYOctoWasm(wasmBytes) {
         }
         return h;
       });
+      if (initialMaxSteps !== undefined) {
+        try {
+          this._setMaxRemoteIntegrationStepsRaw(initialMaxSteps);
+        } catch (err) {
+          this.free();
+          throw err;
+        }
+      }
     }
 
     free() {
@@ -1718,6 +1764,46 @@ export async function loadYOctoWasm(wasmBytes) {
         const count = code - 1;
         if (count === 0) return [];
         rStartPtr();
+        const commits = [];
+        for (let i = 0; i < count; i++) {
+          commits.push(rCommitBody());
+        }
+        return commits;
+      });
+    }
+
+    maxRemoteIntegrationSteps() {
+      return withInputFrame(16, () => {
+        wU32(56);
+        this._exec();
+        const raw = dv.getBigUint64(rPos, true);
+        rPos += 8;
+        return raw === UNLIMITED_REMOTE_STEPS_SENTINEL ? Infinity : Number(raw);
+      });
+    }
+
+    _setMaxRemoteIntegrationStepsRaw(raw) {
+      return withInputFrame(16, () => {
+        wU32(57);
+        wEnsure(8);
+        dv.setBigUint64(wPos, raw, true);
+        wPos += 8;
+        this._exec();
+        return rU32() !== 0;
+      });
+    }
+
+    setMaxRemoteIntegrationSteps(maxSteps) {
+      return this._setMaxRemoteIntegrationStepsRaw(
+        encodeMaxRemoteIntegrationSteps(maxSteps),
+      );
+    }
+
+    drainUnclaimedCommits() {
+      return withInputFrame(16, () => {
+        wU32(58);
+        this._exec();
+        const count = rU32();
         const commits = [];
         for (let i = 0; i < count; i++) {
           commits.push(rCommitBody());

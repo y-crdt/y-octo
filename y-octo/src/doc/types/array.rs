@@ -57,10 +57,15 @@ impl Array {
         or_released(parent.read(|store, ty| array_values(parent.cx(store), ty).collect::<Vec<_>>())).into_iter()
     }
 
+    /// Appends `val`. An [`Any::Array`](crate::Any::Array) appends its
+    /// elements, like Yjs `array.push(values)`: wrap an array in another to
+    /// append it as one element.
     pub fn push<V: Into<Value>>(&mut self, val: V) -> JwstCodecResult {
         self.push_value(val.into())
     }
 
+    /// Inserts `val` at `idx`. An [`Any::Array`](crate::Any::Array) inserts
+    /// its elements, as in [Array::push].
     pub fn insert<V: Into<Value>>(&mut self, idx: u64, val: V) -> JwstCodecResult {
         self.insert_value_at(idx, val.into())
     }

@@ -569,6 +569,9 @@ impl XMLElement {
         or_released(self.as_inner().read_cx(xml_tree_walker)).into_iter()
     }
 
+    /// Sets the attribute `name` to `value`. An
+    /// [`Any::Array`](crate::Any::Array) is one array value, as in Yjs
+    /// `setAttribute`.
     pub fn set_attribute<K: Into<String>, V: Into<Value>>(&mut self, name: K, value: V) -> JwstCodecResult {
         self._insert(name.into(), value)
     }

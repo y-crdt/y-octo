@@ -33,10 +33,7 @@ fn doc(client: u64) -> Doc {
 fn update_with(value: Any) -> Vec<u8> {
     let doc = doc(7);
     let mut map = doc.get_or_create_map("root").unwrap();
-    // `Map::insert` stores the elements of an array as the entry's
-    // `ContentAny`; wrap the value so the entry holds exactly `value`, as
-    // Yjs `map.set` does.
-    map.insert("deep".into(), Any::Array(vec![value])).unwrap();
+    map.insert("deep".into(), value).unwrap();
     doc.encode_update_v1().unwrap()
 }
 
