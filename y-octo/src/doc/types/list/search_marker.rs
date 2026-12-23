@@ -382,21 +382,32 @@ impl MarkerList {
             return None;
         }
         let last = self.last_slot;
+        // The list head at index 0 wins unless a marker is strictly closer.
+        // A marker at or before the target wins exactly when its index is
+        // nonzero.
         if last < len {
             let last_idx = self.indices[last];
-            if last_idx == index || (last + 1 == len && index >= last_idx) || (last == 0 && index <= last_idx) {
-                return Some(last);
+            if last_idx == index || (last + 1 == len && index >= last_idx) {
+                return (last_idx != 0).then_some(last);
+            }
+            if last == 0 && index < last_idx {
+                return (last_idx - index < index).then_some(0);
             }
         }
         let pos = self.indices.partition_point(|&m| m < index);
         if pos == 0 {
-            Some(0)
+            (self.indices[0] - index < index).then_some(0)
         } else if pos == len {
-            Some(len - 1)
+            (self.indices[len - 1] != 0).then_some(len - 1)
         } else {
-            let left_dist = index - self.indices[pos - 1];
+            let left = self.indices[pos - 1];
+            let left_dist = index - left;
             let right_dist = self.indices[pos] - index;
-            Some(if left_dist <= right_dist { pos - 1 } else { pos })
+            if left_dist <= right_dist {
+                (left != 0).then_some(pos - 1)
+            } else {
+                Some(pos)
+            }
         }
     }
 
@@ -541,6 +552,84 @@ mod tests {
     use rand_chacha::ChaCha20Rng;
 
     use super::*;
+
+    #[test]
+    fn closest_marker_must_beat_head_distance() {
+        let mut markers = MarkerList::default();
+        markers.insert_marker(None, 9_999);
+        assert_eq!(markers.last_slot, 0);
+        let cases = [(0, None), (1, None), (4_999, None), (5_000, Some(0)), (9_999, Some(0))];
+        for (index, expected) in cases {
+            assert_eq!(markers.closest(index), expected, "fast path at {index}");
+        }
+
+        // The last-used slot is no longer at the front, so these use binary
+        // search.
+        markers.insert_marker(None, 15_000);
+        assert_eq!(markers.last_slot, 1);
+        for (index, expected) in cases {
+            assert_eq!(markers.closest(index), expected, "binary search at {index}");
+        }
+
+        markers.clear();
+        markers.insert_marker(None, 10_000);
+        assert_eq!(markers.closest(5_000), None, "the head wins a tie");
+    }
+
+    #[test]
+    fn closest_uses_head_instead_of_zero_index_marker() {
+        let mut markers = MarkerList::default();
+        markers.insert_marker(None, 0);
+        assert_eq!(markers.closest(0), None);
+        assert_eq!(markers.closest(1), None);
+
+        // Ignore the cached slot to exercise the end of the binary search.
+        markers.last_slot = markers.len();
+        assert_eq!(markers.closest(1), None);
+
+        markers.insert_marker(None, 10);
+        assert_eq!(markers.closest(0), None);
+        assert_eq!(markers.closest(1), None);
+        assert_eq!(markers.closest(5), None);
+        assert_eq!(markers.closest(6), Some(1));
+    }
+
+    #[test]
+    fn tail_marker_lookup_matches_walk_from_head() {
+        loom_model!({
+            let doc = Doc::with_client(1);
+            let mut array = doc.get_or_create_array("array").unwrap();
+            for value in (0..8).rev() {
+                array.insert(0, Any::from(value)).unwrap();
+            }
+
+            array
+                .0
+                .read(|store, ty| {
+                    let items = &store.type_arena.items;
+                    let start = &ty.start;
+                    let tail = MarkerList::walk(items, None, start, 7);
+                    let expected = MarkerList::walk(items, None, start, 1);
+                    assert_eq!(tail.1, 7);
+                    assert_eq!(expected, (items.get(start.unwrap()).unwrap().right, 1));
+
+                    let mut markers = MarkerList::default();
+                    markers.insert_marker(tail.0, tail.1);
+                    assert!(markers.find_readonly(items, start, 0).is_none());
+                    assert!(markers.find_marker(items, start, ty.len, 0).is_none());
+
+                    let read = markers.find_readonly(items, start, 1).unwrap();
+                    assert_eq!((read.ptr, read.index), expected);
+                    assert_eq!(markers.indices, [7]);
+
+                    let write = markers.find_marker(items, start, ty.len, 1).unwrap();
+                    assert_eq!((write.ptr, write.index), expected);
+                    assert_eq!(markers.indices, [1, 7]);
+                    assert_eq!(markers.ptrs, [expected.0, tail.0]);
+                })
+                .unwrap();
+        });
+    }
 
     #[test]
     fn test_marker_list() {

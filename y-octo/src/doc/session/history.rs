@@ -90,6 +90,7 @@ impl SessionHistoryHub {
         id: UndoStackId,
         store: &mut DocStore,
         which: UndoStack,
+        cascade: bool,
     ) -> JwstCodecResult<Option<(u64, Option<Meta>)>> {
         let Some(pos) = self.stacks.iter().position(|(sid, _)| *sid == id) else {
             return Err(JwstCodecError::InvalidParent);
@@ -102,7 +103,7 @@ impl SessionHistoryHub {
             other_slices.push(u);
             other_slices.push(r);
         }
-        let performed = target.pop_with_extra_stacks(store, which, &other_slices);
+        let performed = target.pop_with_extra_stacks(store, which, &other_slices, cascade);
         self.sync_retained(store);
         performed
     }

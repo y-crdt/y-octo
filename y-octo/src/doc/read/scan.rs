@@ -35,6 +35,25 @@ pub(super) fn scan(input: Arc<[u8]>, limits: ReadLimits) -> Result<Builder, Read
     })
 }
 
+fn reserve_amortized_capped<T>(
+    vec: &mut Vec<T>,
+    additional: usize,
+    cap: usize,
+    resource: &'static str,
+) -> decoder::Result<()> {
+    if vec.capacity() - vec.len() >= additional {
+        return Ok(());
+    }
+    let needed = vec
+        .len()
+        .checked_add(additional)
+        .ok_or(decoder::Error::Resource(resource))?;
+    // The decoder checks the budget before calling the sink.
+    let target = vec.capacity().saturating_mul(2).max(needed).min(cap.max(needed));
+    vec.try_reserve_exact(target - vec.len())
+        .map_err(|_| decoder::Error::Resource(resource))
+}
+
 struct ReadOnlySink<'a> {
     input: &'a [u8],
     backing: Arc<[u8]>,
@@ -100,10 +119,12 @@ impl<'a> decoder::Sink<'a> for ReadOnlySink<'a> {
             .try_reserve_exact(count)
             .map_err(|_| decoder::Error::Resource("structs"))?;
         self.clients.insert(client, nodes);
-        self.nodes
-            .try_reserve_exact(count)
-            .map_err(|_| decoder::Error::Resource("structs"))?;
-        Ok(())
+        reserve_amortized_capped(
+            &mut self.nodes,
+            count,
+            self.limits.max_structs.min(self.limits.max_collection_entries),
+            "structs",
+        )
     }
 
     fn gc(&mut self, id: Id, len: u64) -> decoder::Result<()> {
@@ -203,9 +224,12 @@ impl<'a> decoder::Sink<'a> for ReadOnlySink<'a> {
 
     fn json_start(&mut self, count: usize) -> decoder::Result<()> {
         self.parts_start = self.parts.len();
-        self.parts
-            .try_reserve_exact(count)
-            .map_err(|_| decoder::Error::Resource("content entries"))
+        reserve_amortized_capped(
+            &mut self.parts,
+            count,
+            self.limits.max_collection_entries,
+            "content entries",
+        )
     }
 
     fn json_value(&mut self, value: decoder::WireStr<'a>) -> decoder::Result<()> {
@@ -219,9 +243,12 @@ impl<'a> decoder::Sink<'a> for ReadOnlySink<'a> {
 
     fn any_content_start(&mut self, count: usize) -> decoder::Result<()> {
         self.parts_start = self.parts.len();
-        self.parts
-            .try_reserve_exact(count)
-            .map_err(|_| decoder::Error::Resource("content entries"))
+        reserve_amortized_capped(
+            &mut self.parts,
+            count,
+            self.limits.max_collection_entries,
+            "content entries",
+        )
     }
 
     fn any_content_value(&mut self, value: Span) -> decoder::Result<()> {
@@ -272,5 +299,41 @@ impl<'a> decoder::Sink<'a> for ReadOnlySink<'a> {
             remaining_steps,
             incomplete: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserve_amortized_capped_grows_geometrically() {
+        let cap = 4_096;
+        let mut values = Vec::new();
+        let mut growths = 0;
+        for _ in 0..cap {
+            let previous_capacity = values.capacity();
+            reserve_amortized_capped(&mut values, 1, cap, "test entries").unwrap();
+            growths += usize::from(values.capacity() != previous_capacity);
+            values.push(1_u8);
+        }
+        assert!(growths <= 13, "{growths} capacity increases");
+        assert!(values.capacity() <= cap);
+    }
+
+    #[test]
+    fn reserve_amortized_capped_clamps_growth_at_the_limit() {
+        let mut values = vec![1_u8; 4];
+        reserve_amortized_capped(&mut values, 1, 5, "test entries").unwrap();
+        assert_eq!(values.capacity(), 5);
+    }
+
+    #[test]
+    fn reserve_amortized_capped_reports_length_overflow() {
+        let mut values = vec![1_u8];
+        assert!(matches!(
+            reserve_amortized_capped(&mut values, usize::MAX, usize::MAX, "test entries"),
+            Err(decoder::Error::Resource("test entries"))
+        ));
     }
 }

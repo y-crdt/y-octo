@@ -12,6 +12,7 @@
 
 mod history;
 mod ops;
+mod session_str;
 #[cfg(all(test, not(loom)))]
 mod tests;
 
@@ -23,11 +24,12 @@ use std::sync::{
 use history::SessionHistoryHub;
 use ops::{
     InsertSlot, check_array_read_kind, check_map_read_kind, check_text_read_kind, check_xml_element_kind,
-    check_xml_name_kind, check_xml_string_kind, compute_type_path, insert_session_value, is_type_alive, new_type_count,
-    parse_json_content_elem, read_value_from_content, resolve_identity_raw, resolve_path_in_store, resolve_root,
-    resolve_target, solidify_array_kind, solidify_map_kind, solidify_text_kind, solidify_xml_element_kind,
-    validate_session_value,
+    check_xml_name_kind, check_xml_string_kind, compute_type_path, insert_session_value, is_type_alive,
+    match_str_elements, new_type_count, parse_json_content_elem, read_value_from_content, resolve_identity_raw,
+    resolve_path_in_store, resolve_root, resolve_target, solidify_array_kind, solidify_map_kind, solidify_text_kind,
+    solidify_xml_element_kind, validate_session_value,
 };
+pub use session_str::SessionStr;
 use smol_str::SmolStr;
 
 use super::{
@@ -620,6 +622,120 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
             }))
     }
 
+    /// Returns the number of index positions of the array `target`, without
+    /// reading its elements.
+    ///
+    /// This is `O(1)` once `target` is resolved. Resolving a
+    /// [`TypeTarget::Identity`] does not depend on the length of any list; a
+    /// [`TypeTarget::Path`] is followed from its root first, which can scan the
+    /// lists it has an index into.
+    ///
+    /// Deleted elements do not count. Fails like [`DocSession::read_array`] if
+    /// `target` does not resolve to a live array-like type.
+    ///
+    /// ```
+    /// use y_octo::{DocOptions, DocSession, SessionValue, YTypeKind};
+    ///
+    /// let mut session = DocSession::<()>::new(DocOptions::from_identity(1, "doc".into()), 500);
+    /// let list = session.ensure_root("list", YTypeKind::Array).unwrap().into();
+    /// assert_eq!(session.read_array_len(&list).unwrap(), 0);
+    ///
+    /// session.array_push(&list, vec![SessionValue::Any("a".into())]).unwrap();
+    /// assert_eq!(session.read_array_len(&list).unwrap(), 1);
+    /// ```
+    pub fn read_array_len(&self, target: &TypeTarget) -> JwstCodecResult<u64> {
+        let store = read_store(&self.doc_ref().store)?;
+        let ty = resolve_target(&store, target)?;
+        let ty = store.type_arena.get(ty).ok_or(JwstCodecError::DocReleased)?;
+        check_array_read_kind(ty)?;
+        Ok(ty.len)
+    }
+
+    /// Checks that the array `target` has exactly `expected_total_len`
+    /// elements and that the ones from index `start` on are the strings
+    /// `expected`, in order.
+    ///
+    /// The whole check runs under one read lock, finds `start` once and
+    /// compares the stored strings in place, so verifying a slice does not
+    /// cost one list scan per element as repeated
+    /// [`DocSession::read_array_at`] calls can. It copies no element; only
+    /// elements in the legacy JSON encoding are parsed, which can allocate.
+    /// Indexes are those of [`DocSession::read_array_at`]. The strings are read
+    /// under the document lock, so only the types of [`SessionStr`] are
+    /// accepted.
+    ///
+    /// Returns `Ok(false)` if the length differs, if the slice does not fit in
+    /// the array, or if any element in it is not the expected string. An empty
+    /// `expected` matches at every `start` up to and including the array's
+    /// length. Content that is not stored as array values, such as a text run
+    /// that a malformed update placed in the array, never matches.
+    ///
+    /// Fails like [`DocSession::read_array`] if `target` does not resolve to a
+    /// live array-like type.
+    ///
+    /// ```
+    /// use y_octo::{DocOptions, DocSession, SessionValue, YTypeKind};
+    ///
+    /// let mut session = DocSession::<()>::new(DocOptions::from_identity(1, "doc".into()), 500);
+    /// let list = session.ensure_root("list", YTypeKind::Array).unwrap().into();
+    /// let values = ["a", "b", "c"].map(|v| SessionValue::Any(v.into()));
+    /// session.array_push(&list, values.to_vec()).unwrap();
+    ///
+    /// assert!(session.verify_array_str_slice(&list, 3, 1, &["b", "c"]).unwrap());
+    /// assert!(!session.verify_array_str_slice(&list, 3, 1, &["b", "x"]).unwrap());
+    /// // The array has three elements, not two.
+    /// assert!(!session.verify_array_str_slice(&list, 2, 0, &["a", "b"]).unwrap());
+    /// ```
+    pub fn verify_array_str_slice<S: SessionStr>(
+        &self,
+        target: &TypeTarget,
+        expected_total_len: u64,
+        start: u64,
+        expected: &[S],
+    ) -> JwstCodecResult<bool> {
+        let store = read_store(&self.doc_ref().store)?;
+        let ty = resolve_target(&store, target)?;
+        let ty = store.type_arena.get(ty).ok_or(JwstCodecError::DocReleased)?;
+        check_array_read_kind(ty)?;
+        if ty.len != expected_total_len {
+            return Ok(false);
+        }
+        let end = u64::try_from(expected.len())
+            .ok()
+            .and_then(|len| start.checked_add(len));
+        if end.is_none_or(|end| end > ty.len) {
+            return Ok(false);
+        }
+        if expected.is_empty() {
+            return Ok(true);
+        }
+
+        let items = &store.type_arena.items;
+        let Some((mut cur, offset)) = item_at(items, ty, start) else {
+            return Ok(false);
+        };
+        // Only the first item can start in its middle.
+        let Ok(mut offset) = usize::try_from(offset) else {
+            return Ok(false);
+        };
+        let mut rest = expected;
+        while !rest.is_empty() {
+            let Some(item) = cur.and_then(|i| items.get(i)) else {
+                return Ok(false);
+            };
+            cur = item.right;
+            if !item.indexable() {
+                continue;
+            }
+            let Some(matched) = match_str_elements(&item.content, offset, rest) else {
+                return Ok(false);
+            };
+            rest = &rest[matched..];
+            offset = 0;
+        }
+        Ok(true)
+    }
+
     #[inline]
     fn read_text_len_idx(store: &DocStore, ty: TypeIdx) -> JwstCodecResult<u64> {
         let ty = store.type_arena.get(ty).ok_or(JwstCodecError::DocReleased)?;
@@ -1199,7 +1315,12 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
         }
     }
 
-    fn pop_stack_impl(&mut self, id: UndoStackId, which: UndoStack) -> JwstCodecResult<Option<SessionCommit<M>>> {
+    fn pop_stack_impl(
+        &mut self,
+        id: UndoStackId,
+        which: UndoStack,
+        cascade: bool,
+    ) -> JwstCodecResult<Option<SessionCommit<M>>> {
         if self.active_tx.is_some() {
             return Err(JwstCodecError::OpenTransactionFrame);
         }
@@ -1226,7 +1347,7 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
                 .as_deref_mut()
                 .and_then(|h| h.as_any_mut().downcast_mut::<SessionHistoryHub>())
             {
-                Some(hub) => hub.pop_stack(id, store, which),
+                Some(hub) => hub.pop_stack(id, store, which, cascade),
                 None => Ok(None),
             };
             store.history_hook = hook;
@@ -1242,11 +1363,27 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
     }
 
     pub fn undo_stack(&mut self, id: UndoStackId) -> JwstCodecResult<Option<SessionCommit<M>>> {
-        self.pop_stack_impl(id, UndoStack::Undo)
+        self.pop_stack_impl(id, UndoStack::Undo, true)
+    }
+
+    /// Attempts to undo only the top item of stack `id` without cascading to
+    /// older items.
+    ///
+    /// If reversing the top item changes the document, its inverse is pushed
+    /// onto the stack's redo history and `Ok(Some(commit))` is returned. If
+    /// the stack is empty or the top item has no net effect, the top item is
+    /// discarded and `Ok(None)` is returned without touching any item below it.
+    ///
+    /// `Ok(None)` does not distinguish an empty stack from a discarded no-op
+    /// top item; check [`DocSession::can_undo_stack`] first if the distinction
+    /// matters. Discarding a no-op top item also breaks the capture window so
+    /// subsequent edits do not merge into older items.
+    pub fn undo_stack_top_only(&mut self, id: UndoStackId) -> JwstCodecResult<Option<SessionCommit<M>>> {
+        self.pop_stack_impl(id, UndoStack::Undo, false)
     }
 
     pub fn redo_stack(&mut self, id: UndoStackId) -> JwstCodecResult<Option<SessionCommit<M>>> {
-        self.pop_stack_impl(id, UndoStack::Redo)
+        self.pop_stack_impl(id, UndoStack::Redo, true)
     }
 
     pub fn can_undo_stack(&self, id: UndoStackId) -> bool {
@@ -1339,6 +1476,31 @@ impl<M: Clone + Send + Sync + 'static> DocSession<M> {
 
     pub fn undo(&mut self) -> JwstCodecResult<Option<SessionCommit<M>>> {
         self.undo_stack(UndoStackId(0))
+    }
+
+    /// Attempts to undo only the top item of stack 0 without cascading to
+    /// older items; see [`DocSession::undo_stack_top_only`].
+    ///
+    /// ```
+    /// use y_octo::{DocOptions, DocSession, SessionTxOrigin, YTypeKind};
+    ///
+    /// let mut session = DocSession::<Vec<u8>>::new(DocOptions::from_identity(101, "sess".into()), 500);
+    /// let text = session.ensure_root("text", YTypeKind::Text).unwrap();
+    /// session.text_insert(&text.clone().into(), 0, "base-user").unwrap();
+    /// session.stop_capturing().unwrap();
+    ///
+    /// session.begin_tx(SessionTxOrigin::Tracked).unwrap();
+    /// session.text_insert(&text.clone().into(), 9, "tmp").unwrap();
+    /// session.text_remove(&text.clone().into(), 9, 3).unwrap();
+    /// session.commit_tx().unwrap();
+    ///
+    /// assert!(session.undo_top_only().unwrap().is_none());
+    /// assert_eq!(session.read_text_string(&text.clone().into()).unwrap(), "base-user");
+    /// assert!(session.undo().unwrap().is_some());
+    /// assert_eq!(session.read_text_string(&text.into()).unwrap(), "");
+    /// ```
+    pub fn undo_top_only(&mut self) -> JwstCodecResult<Option<SessionCommit<M>>> {
+        self.undo_stack_top_only(UndoStackId(0))
     }
 
     pub fn redo(&mut self) -> JwstCodecResult<Option<SessionCommit<M>>> {

@@ -313,12 +313,51 @@ impl<M: Send + Sync + 'static> UndoManager<M> {
     /// item undone with its metadata; its changes are now the top of the redo
     /// stack.
     pub fn undo(&self) -> JwstCodecResult<Option<UndoItem<M>>> {
-        self.pop(UndoStack::Undo)
+        self.pop(UndoStack::Undo, true)
+    }
+
+    /// Attempts to undo only the top item of the undo stack without cascading
+    /// to older items.
+    ///
+    /// If reversing the top item changes the document, its inverse is pushed
+    /// onto the redo stack and `Ok(Some(item))` is returned. If the stack is
+    /// empty, or if reversing the top item has no net effect (for example,
+    /// insertions that were deleted in the same stack item or by a remote
+    /// peer), the top item is discarded and `Ok(None)` is returned without
+    /// touching any item below it.
+    ///
+    /// `Ok(None)` does not distinguish an empty stack from a discarded no-op
+    /// top item; check [`UndoManager::can_undo`] first if the distinction
+    /// matters. Discarding a no-op top item also breaks the capture window so
+    /// subsequent edits do not merge into older items.
+    ///
+    /// ```
+    /// use y_octo::{DocOptions, UndoManager, UndoOptions};
+    ///
+    /// let doc = DocOptions::from_identity(101, "note".into()).build();
+    /// let mut text = doc.get_or_create_text("text").unwrap();
+    /// let undo = UndoManager::<()>::new(&doc, [(&text).into()], UndoOptions::default()).unwrap();
+    ///
+    /// text.insert(0, "base-user").unwrap();
+    /// undo.stop_capturing().unwrap();
+    ///
+    /// // Net-zero top stack item: insert and delete within the same capture window.
+    /// undo.advance_time(100);
+    /// text.insert(9, "tmp").unwrap();
+    /// text.remove(9, 3).unwrap();
+    ///
+    /// assert!(undo.undo_top_stack_item().unwrap().is_none());
+    /// assert_eq!(text.to_string(), "base-user");
+    /// assert!(undo.undo().unwrap().is_some());
+    /// assert_eq!(text.to_string(), "");
+    /// ```
+    pub fn undo_top_stack_item(&self) -> JwstCodecResult<Option<UndoItem<M>>> {
+        self.pop(UndoStack::Undo, false)
     }
 
     /// Redoes the last undone stack item, see [UndoManager::undo].
     pub fn redo(&self) -> JwstCodecResult<Option<UndoItem<M>>> {
-        self.pop(UndoStack::Redo)
+        self.pop(UndoStack::Redo, true)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -417,13 +456,21 @@ impl<M: Send + Sync + 'static> UndoManager<M> {
         })
     }
 
-    fn pop(&self, stack: UndoStack) -> JwstCodecResult<Option<UndoItem<M>>> {
-        Ok(self.pop_with_event(stack)?.map(|(item, _)| item))
+    fn pop(&self, stack: UndoStack, cascade: bool) -> JwstCodecResult<Option<UndoItem<M>>> {
+        Ok(self.pop_with_event_impl(stack, cascade)?.map(|(item, _)| item))
     }
 
     pub(crate) fn pop_with_event(
         &self,
         stack: UndoStack,
+    ) -> JwstCodecResult<Option<(UndoItem<M>, Option<CommitEvent>)>> {
+        self.pop_with_event_impl(stack, true)
+    }
+
+    fn pop_with_event_impl(
+        &self,
+        stack: UndoStack,
+        cascade: bool,
     ) -> JwstCodecResult<Option<(UndoItem<M>, Option<CommitEvent>)>> {
         let origin = Origin::new(UndoOrigin {
             manager: self.manager,
@@ -438,7 +485,7 @@ impl<M: Send + Sync + 'static> UndoManager<M> {
                 .as_deref_mut()
                 .and_then(|hook| hook.as_any_mut().downcast_mut::<UndoState>())
                 .expect("the manager owns the history hook");
-            let result = state.pop(store, stack);
+            let result = state.pop(store, stack, cascade);
             store.history_hook = hook;
             result
         })?;
@@ -762,8 +809,13 @@ impl UndoState {
 
     /// Yjs `popStackItem`, in the transaction of an undo or redo.
     /// Returns the id and metadata of the item that changed the document.
-    fn pop(&mut self, store: &mut DocStore, stack: UndoStack) -> JwstCodecResult<Option<(u64, Option<Meta>)>> {
-        let performed = self.pop_with_extra_stacks(store, stack, &[]);
+    fn pop(
+        &mut self,
+        store: &mut DocStore,
+        stack: UndoStack,
+        cascade: bool,
+    ) -> JwstCodecResult<Option<(u64, Option<Meta>)>> {
+        let performed = self.pop_with_extra_stacks(store, stack, &[], cascade);
         if performed.is_ok() {
             self.release(store);
         }
@@ -771,13 +823,17 @@ impl UndoState {
     }
 
     /// Pops one stack item while consulting `other_stacks` in addition to this
-    /// stack's own undo/redo stacks. Does **not** call `store.set_retained`;
-    /// the caller is responsible for recomputing the combined retained set.
+    /// stack's own undo/redo stacks. When `cascade` is `false`, only the top
+    /// item is attempted; if reversing it has no net effect, it is discarded
+    /// and `Ok(None)` is returned without touching older items. Does **not**
+    /// call `store.set_retained`; the caller is responsible for recomputing
+    /// the combined retained set.
     pub(crate) fn pop_with_extra_stacks(
         &mut self,
         store: &mut DocStore,
         stack: UndoStack,
         other_stacks: &[&[StackItem]],
+        cascade: bool,
     ) -> JwstCodecResult<Option<(u64, Option<Meta>)>> {
         let mut performed = None;
         let mut skipped = Vec::new();
@@ -925,7 +981,16 @@ impl UndoState {
                 performed = Some((item.id, item.meta));
             } else {
                 skipped.push(item);
+                if !cascade {
+                    break;
+                }
             }
+        }
+
+        if !cascade && stack == UndoStack::Undo && !skipped.is_empty() {
+            // The discarded top item owned `last_change`; break the capture
+            // window so a subsequent edit does not merge into an older item.
+            self.last_change = 0;
         }
 
         // Neither recreated items nor deletions moved the search markers.

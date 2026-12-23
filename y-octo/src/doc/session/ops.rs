@@ -1,4 +1,4 @@
-use super::{PathSegment, SessionReadValue, SessionValue, TypePath, TypeTarget};
+use super::{PathSegment, SessionReadValue, SessionValue, TypePath, TypeTarget, session_str::Sealed};
 use crate::{
     Any, Content, JwstCodecError, JwstCodecResult, TypeIdentity, YTypeKind,
     doc::{
@@ -44,30 +44,23 @@ pub(crate) fn solidify_map_kind(ty: &mut YType) -> JwstCodecResult {
 
 pub(crate) fn solidify_array_kind(ty: &mut YType) -> JwstCodecResult {
     match ty.kind() {
-        YTypeKind::Array | YTypeKind::XMLFragment | YTypeKind::XMLElement => Ok(()),
-        YTypeKind::Unknown => {
-            ty.set_kind(YTypeKind::Array)?;
-            if ty.markers.is_none() {
-                ty.markers = Some(Box::default());
-            }
-            Ok(())
-        }
-        _ => Err(JwstCodecError::UnexpectedType("Array, XMLFragment or XMLElement")),
+        YTypeKind::Array | YTypeKind::XMLFragment | YTypeKind::XMLElement => {}
+        YTypeKind::Unknown => ty.set_kind(YTypeKind::Array)?,
+        _ => return Err(JwstCodecError::UnexpectedType("Array, XMLFragment or XMLElement")),
     }
+    // A V1-decoded container can already have a kind but no search markers.
+    ty.markers.get_or_insert_with(Box::default);
+    Ok(())
 }
 
 pub(crate) fn solidify_text_kind(ty: &mut YType) -> JwstCodecResult {
     match ty.kind() {
-        YTypeKind::Text | YTypeKind::XMLText => Ok(()),
-        YTypeKind::Unknown => {
-            ty.set_kind(YTypeKind::Text)?;
-            if ty.markers.is_none() {
-                ty.markers = Some(Box::default());
-            }
-            Ok(())
-        }
-        _ => Err(JwstCodecError::UnexpectedType("Text or XMLText")),
+        YTypeKind::Text | YTypeKind::XMLText => {}
+        YTypeKind::Unknown => ty.set_kind(YTypeKind::Text)?,
+        _ => return Err(JwstCodecError::UnexpectedType("Text or XMLText")),
     }
+    ty.markers.get_or_insert_with(Box::default);
+    Ok(())
 }
 
 pub(crate) fn check_xml_element_kind(ty: &YType) -> JwstCodecResult {
@@ -79,16 +72,12 @@ pub(crate) fn check_xml_element_kind(ty: &YType) -> JwstCodecResult {
 
 pub(crate) fn solidify_xml_element_kind(ty: &mut YType) -> JwstCodecResult {
     match ty.kind() {
-        YTypeKind::XMLElement => Ok(()),
-        YTypeKind::Unknown => {
-            ty.set_kind(YTypeKind::XMLElement)?;
-            if ty.markers.is_none() {
-                ty.markers = Some(Box::default());
-            }
-            Ok(())
-        }
-        _ => Err(JwstCodecError::UnexpectedType("XMLElement")),
+        YTypeKind::XMLElement => {}
+        YTypeKind::Unknown => ty.set_kind(YTypeKind::XMLElement)?,
+        _ => return Err(JwstCodecError::UnexpectedType("XMLElement")),
     }
+    ty.markers.get_or_insert_with(Box::default);
+    Ok(())
 }
 
 pub(crate) fn check_xml_name_kind(ty: &YType) -> JwstCodecResult {
@@ -333,6 +322,50 @@ pub(crate) fn parse_json_content_elem(elem: &Option<String>) -> Any {
             Ok(val) => json_value_to_any(val),
             Err(_) => Any::String(s.clone()),
         },
+    }
+}
+
+/// Whether [parse_json_content_elem] reads `elem` as the string `expected`.
+fn json_content_elem_is_str(elem: &Option<String>, expected: &str) -> bool {
+    let Some(raw) = elem else {
+        return false;
+    };
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::String(value)) => value == expected,
+        Ok(_) => false,
+        Err(_) => raw == expected,
+    }
+}
+
+/// Compares the elements of `content` from `offset` on with the front of
+/// `expected`, and returns how many were compared, at least one, if all of
+/// them are the expected strings.
+///
+/// Only the contents that hold array values can match. `Content::String` is
+/// text: it takes one index per UTF-16 unit but reads as a single value, so a
+/// malformed update that puts it in an array must not pass for its elements.
+pub(crate) fn match_str_elements<S: Sealed>(content: &Content, offset: usize, expected: &[S]) -> Option<usize> {
+    fn match_front<T, S: Sealed>(
+        values: &[T],
+        offset: usize,
+        expected: &[S],
+        is_str: impl Fn(&T, &str) -> bool,
+    ) -> Option<usize> {
+        let values = values.get(offset..)?;
+        let count = values.len().min(expected.len());
+        let matches = values.iter().zip(expected).all(|(v, e)| is_str(v, e.session_str()));
+        (count > 0 && matches).then_some(count)
+    }
+
+    match content {
+        Content::Any(values) => match_front(
+            values,
+            offset,
+            expected,
+            |v, e| matches!(v, Any::String(v) if v.as_str() == e),
+        ),
+        Content::Json(values) => match_front(values, offset, expected, json_content_elem_is_str),
+        _ => None,
     }
 }
 

@@ -1794,6 +1794,58 @@ mod tests {
     }
 
     #[test]
+    fn full_update_reads_any_and_json_across_many_clients() {
+        let client_count = if cfg!(miri) { 16 } else { 500 };
+        let mut update = Update::default();
+        let mut expected = Vec::new();
+        for client in 1..=client_count {
+            let any_root = format!("any-{client}");
+            let json_root = format!("json-{client}");
+            let any = (0..5)
+                .map(|offset| Any::Integer(client * 5 + offset))
+                .collect::<Vec<_>>();
+            let json = (0..5)
+                .map(|offset| (client * 5 + offset).to_string())
+                .collect::<Vec<_>>();
+            let any_item = client_item(
+                client as u64,
+                0,
+                Content::Any(any.clone()),
+                Some(WireParent::Root(any_root.as_str().into())),
+                None,
+            );
+            let json_item = client_item(
+                client as u64,
+                any_item.len,
+                Content::Json(json.iter().cloned().map(Some).collect()),
+                Some(WireParent::Root(json_root.as_str().into())),
+                None,
+            );
+            update.structs.insert(
+                client as u64,
+                VecDeque::from([
+                    WireStruct::Item(Box::new(any_item)),
+                    WireStruct::Item(Box::new(json_item)),
+                ]),
+            );
+            expected.push((any_root, any));
+            expected.push((json_root, json.into_iter().map(Any::String).collect()));
+        }
+
+        let snapshot = ReadDoc::from_full_update_v1(update.encode_v1().unwrap()).unwrap();
+        assert_eq!(snapshot.root_names().count(), expected.len());
+        for (root, expected) in expected {
+            let values = snapshot
+                .array(&root)
+                .unwrap()
+                .iter()
+                .map(|value| value.as_any().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            assert_eq!(values, expected, "{root}");
+        }
+    }
+
+    #[test]
     #[cfg_attr(loom, ignore)]
     fn partial_update_accepts_incomplete_and_rejects_invalid() {
         let cycle = [

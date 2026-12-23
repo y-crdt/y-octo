@@ -13,7 +13,7 @@ pub use doc::session;
 #[cfg(feature = "session")]
 pub use doc::session::{
     DocSession, PathSegment, SessionChangedType, SessionCommit, SessionConfig, SessionOriginKind, SessionReadValue,
-    SessionTxOrigin, SessionUndoConfig, SessionValue, TypePath, TypeStatus, TypeTarget, UndoStackId,
+    SessionStr, SessionTxOrigin, SessionUndoConfig, SessionValue, TypePath, TypeStatus, TypeTarget, UndoStackId,
 };
 pub use doc::{
     AbsolutePosition, Any, ArrayRead, ArrayWrite, Awareness, AwarenessEvent, ChangedType, Client, ClientMap, Clock,
