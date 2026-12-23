@@ -1103,3 +1103,96 @@ fn a_pop_that_does_not_fit_the_type_arena_keeps_its_stack_item() {
     assert_eq!(doc.store.read().unwrap().type_arena.len(), types + 2);
     assert!(!undo.can_undo() && undo.can_redo());
 }
+
+#[test]
+fn undo_top_stack_item_discards_net_zero_top_without_cascading() {
+    let doc = doc(1);
+    let mut text = doc.get_or_create_text("text").unwrap();
+    let undo = manager(&doc, &text);
+
+    undo.advance_time(100);
+    text.insert(0, "base-user").unwrap();
+    undo.stop_capturing().unwrap();
+
+    // Top item inserts and deletes the same range within one capture window ->
+    // net zero.
+    undo.advance_time(200);
+    text.insert(9, "tmp").unwrap();
+    text.remove(9, 3).unwrap();
+    assert_eq!(text.to_string(), "base-user");
+
+    assert!(undo.undo_top_stack_item().unwrap().is_none());
+    assert_eq!(text.to_string(), "base-user");
+    assert!(undo.can_undo());
+    assert!(!undo.can_redo());
+
+    // Discarding the net-zero top item must also break the capture window so a
+    // subsequent edit within capture_timeout does not merge into "base-user".
+    undo.advance_time(250);
+    text.insert(9, "!").unwrap();
+    assert_eq!(text.to_string(), "base-user!");
+    assert!(undo.undo().unwrap().is_some());
+    assert_eq!(text.to_string(), "base-user");
+
+    // Base user edit is still intact and undoable on its own.
+    assert!(undo.undo().unwrap().is_some());
+    assert_eq!(text.to_string(), "");
+    assert!(!undo.can_undo());
+}
+
+#[test]
+fn undo_top_stack_item_discards_remotely_deleted_top_without_cascading() {
+    let (a, b) = (doc(1), doc(2));
+    let mut text_a = a.get_or_create_text("text").unwrap();
+    let mut text_b = b.get_or_create_text("text").unwrap();
+    let undo = manager(&a, &text_a);
+
+    text_a.insert(0, "base-user").unwrap();
+    undo.stop_capturing().unwrap();
+    text_a.insert(9, "-ai").unwrap();
+    sync(&a, &b);
+
+    // Remote collaborator deletes the top item's insertion.
+    text_b.remove(9, 3).unwrap();
+    sync(&b, &a);
+    assert_eq!(text_a.to_string(), "base-user");
+
+    assert!(undo.undo_top_stack_item().unwrap().is_none());
+    assert_eq!(text_a.to_string(), "base-user");
+    assert!(undo.can_undo());
+    assert!(!undo.can_redo());
+
+    assert!(undo.undo().unwrap().is_some());
+    assert_eq!(text_a.to_string(), "");
+}
+
+#[test]
+fn undo_top_stack_item_reverses_effective_top_and_supports_redo() {
+    let doc = doc(1);
+    let mut text = doc.get_or_create_text("text").unwrap();
+    let undo = manager(&doc, &text);
+
+    text.insert(0, "base-user").unwrap();
+    undo.stop_capturing().unwrap();
+    text.insert(9, "-step2").unwrap();
+    assert_eq!(text.to_string(), "base-user-step2");
+
+    assert!(undo.undo_top_stack_item().unwrap().is_some());
+    assert_eq!(text.to_string(), "base-user");
+    assert!(undo.can_undo());
+    assert!(undo.can_redo());
+
+    assert!(undo.redo().unwrap().is_some());
+    assert_eq!(text.to_string(), "base-user-step2");
+}
+
+#[test]
+fn undo_top_stack_item_on_empty_stack_returns_none() {
+    let doc = doc(1);
+    let text = doc.get_or_create_text("text").unwrap();
+    let undo = manager(&doc, &text);
+
+    assert!(undo.undo_top_stack_item().unwrap().is_none());
+    assert!(!undo.can_undo());
+    assert!(!undo.can_redo());
+}

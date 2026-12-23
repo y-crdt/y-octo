@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::sync::Arc;
 
+mod array_slice;
+mod lazy_markers;
+
 fn ds(bytes: &[u8]) -> Vec<(u64, u64, u64)> {
     let mut update = Update::decode_v1(bytes).unwrap();
     let ceiling = StateVector::from([(1, u64::MAX), (2, u64::MAX), (3, u64::MAX), (7, u64::MAX)]);
@@ -1335,4 +1338,86 @@ fn standalone_fastpath_matches_commit_store_parity() {
             );
         }
     }
+}
+
+#[test]
+fn session_undo_top_only_net_zero_does_not_cascade() {
+    let mut session = DocSession::<Vec<u8>>::new(DocOptions::from_identity(101, "sess".into()), 500);
+    let text = session.ensure_root("text", YTypeKind::Text).unwrap();
+
+    session.advance_time(100);
+    session.text_insert(&text.clone().into(), 0, "base-user").unwrap();
+    session.stop_capturing().unwrap();
+
+    // Net-zero top item: insert then delete in a single tracked transaction.
+    session.advance_time(200);
+    session.begin_tx(SessionTxOrigin::Tracked).unwrap();
+    session.text_insert(&text.clone().into(), 9, "tmp").unwrap();
+    session.text_remove(&text.clone().into(), 9, 3).unwrap();
+    session.commit_tx().unwrap();
+    assert_eq!(session.read_text_string(&text.clone().into()).unwrap(), "base-user");
+
+    assert!(session.undo_top_only().unwrap().is_none());
+    assert_eq!(session.read_text_string(&text.clone().into()).unwrap(), "base-user");
+    assert!(session.can_undo());
+    assert!(!session.can_redo());
+
+    assert!(session.undo().unwrap().is_some());
+    assert_eq!(session.read_text_string(&text.into()).unwrap(), "");
+}
+
+#[test]
+fn session_undo_top_only_remotely_deleted_does_not_cascade() {
+    let mut local = DocSession::<Vec<u8>>::new(DocOptions::from_identity(101, "sess".into()), 500);
+    let mut remote = DocSession::<Vec<u8>>::new(DocOptions::from_identity(202, "sess".into()), 500);
+    let local_text = local.ensure_root("text", YTypeKind::Text).unwrap();
+    let remote_text = remote.ensure_root("text", YTypeKind::Text).unwrap();
+
+    local.text_insert(&local_text.clone().into(), 0, "base-user").unwrap();
+    local.stop_capturing().unwrap();
+    local.text_insert(&local_text.clone().into(), 9, "-ai").unwrap();
+
+    let to_remote = local.encode_update_v1().unwrap();
+    remote.apply_update_v1(&to_remote).unwrap();
+    assert_eq!(
+        remote.read_text_string(&remote_text.clone().into()).unwrap(),
+        "base-user-ai"
+    );
+
+    remote.text_remove(&remote_text.clone().into(), 9, 3).unwrap();
+    let to_local = remote.encode_update_v1().unwrap();
+    local.apply_update_v1(&to_local).unwrap();
+    assert_eq!(local.read_text_string(&local_text.clone().into()).unwrap(), "base-user");
+
+    assert!(local.undo_top_only().unwrap().is_none());
+    assert_eq!(local.read_text_string(&local_text.clone().into()).unwrap(), "base-user");
+    assert!(local.can_undo());
+    assert!(!local.can_redo());
+
+    assert!(local.undo().unwrap().is_some());
+    assert_eq!(local.read_text_string(&local_text.into()).unwrap(), "");
+}
+
+#[test]
+fn session_undo_top_only_effective_item_and_empty_stack() {
+    let mut session = DocSession::<Vec<u8>>::new(DocOptions::from_identity(101, "sess".into()), 500);
+    let text = session.ensure_root("text", YTypeKind::Text).unwrap();
+
+    // Empty stack returns Ok(None).
+    assert!(session.undo_top_only().unwrap().is_none());
+    assert!(session.undo_stack_top_only(UndoStackId(0)).unwrap().is_none());
+
+    session.text_insert(&text.clone().into(), 0, "base-user").unwrap();
+    session.stop_capturing().unwrap();
+    session.text_insert(&text.clone().into(), 9, "-step2").unwrap();
+
+    let undone = session.undo_top_only().unwrap().expect("effective top item undone");
+    assert_eq!(undone.origin_kind, SessionOriginKind::Undo { stack_id: 0 });
+    assert_eq!(session.read_text_string(&text.clone().into()).unwrap(), "base-user");
+    assert!(session.can_undo());
+    assert!(session.can_redo());
+
+    let redone = session.redo().unwrap().expect("redo restores undone top item");
+    assert_eq!(redone.origin_kind, SessionOriginKind::Redo { stack_id: 0 });
+    assert_eq!(session.read_text_string(&text.into()).unwrap(), "base-user-step2");
 }
